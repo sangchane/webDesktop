@@ -286,7 +286,7 @@ impl Converter {
     }
 
     /// 잡아 둔 수정키를 놓는다 — 다음 키 하나에만 걸린다(휴대폰 특수키 막대).
-    fn release(&mut self) -> Vec<Input> {
+    pub fn release(&mut self) -> Vec<Input> {
         std::mem::take(&mut self.latched)
             .into_iter()
             .rev()
@@ -345,9 +345,19 @@ impl Converter {
 
     /// 단축키 한 번(가상 키보드 AI 층) — 앞 키들은 수정키, 마지막이 그 키. 누른 차례대로 누르고 거꾸로 뗀다.
     pub fn chord(&mut self, keys: &[u16]) -> Vec<Input> {
-        let mut out: Vec<Input> = keys.iter().map(|&h| self.key_ev(h, true)).collect();
-        out.extend(keys.iter().rev().map(|&h| self.key_ev(h, false)));
-        out.extend(self.release());
+        // 잡아 둔 수정키를 먼저 놓는다 — 단축키에 섞이지 않게(Ctrl 잡고 ⇧Tab = Ctrl+Shift+Tab 이 되던 것).
+        let mut out = self.release();
+        out.extend(
+            keys.iter()
+                .map(|&h| self.key_ev(h, true))
+                .collect::<Vec<_>>(),
+        );
+        out.extend(
+            keys.iter()
+                .rev()
+                .map(|&h| self.key_ev(h, false))
+                .collect::<Vec<_>>(),
+        );
         out
     }
 
@@ -965,11 +975,11 @@ mod tests {
         assert_eq!(
             keys(&out),
             [
+                (HID_ALT, false),
                 (HID_SHIFT, true),
                 (HID_TAB, true),
                 (HID_TAB, false),
-                (HID_SHIFT, false),
-                (HID_ALT, false)
+                (HID_SHIFT, false)
             ]
         );
         assert!(c.latched().is_empty());

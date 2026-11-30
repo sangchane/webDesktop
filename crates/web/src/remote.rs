@@ -590,7 +590,8 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
                 on:keyup=on_keyup
                 on:blur=move |_| {
                     // Alt+Tab 처럼 뗀 키가 다른 창으로 가면 원격에 눌린 채 남는다 — 포커스를 잃으면 모두 뗀다.
-                    send(with(|s| std::mem::take(&mut s.down).into_iter().flat_map(|h| s.conv.key(h, false)).collect()));
+                    // 잡아 둔 Ctrl 도 — 폰에서 다른 앱으로 갔다 오면 Ctrl 이 눌린 채 남던 원인 후보(Codex 리뷰 2026-11-30).
+                    send(with(|s| { let mut v: Vec<_> = std::mem::take(&mut s.down).into_iter().flat_map(|h| s.conv.key(h, false)).collect(); v.extend(s.conv.release()); v }));
                     latched.set(with(|k| k.conv.latched().to_vec()));
                 }
                 on:compositionstart=move |_| with(|s| s.composing = true)
