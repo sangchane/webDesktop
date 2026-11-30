@@ -1,7 +1,7 @@
 //! Windows OS 호출 — 키 보호(DPAPI)·제한된 파일 쓰기 (04 「코드 구조」 platform/windows).
 use std::{fs::File, io::Write, os::windows::io::FromRawHandle, path::Path, ptr};
 use windows_sys::Win32::{
-    Foundation::{LocalFree, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, LocalFree, INVALID_HANDLE_VALUE},
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         Cryptography::{
@@ -13,7 +13,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{
         CreateDirectoryW, CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE,
     },
-    System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
+    System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
 };
 
 /// 자료 폴더·키 파일 ACL — 상속 끊고 SYSTEM·Administrators·주인만, 폴더 안 파일도 물려받음(OICI).
@@ -167,7 +167,7 @@ pub fn set_autostart() -> std::io::Result<()> {
     let r = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
-            wide(r"Software\Microsoft\Windows\CurrentVersion\Run").as_ptr(),
+            wide(RUN_KEY).as_ptr(),
             wide("WebDesktop").as_ptr(),
             REG_SZ,
             data.as_ptr().cast(),
@@ -178,6 +178,56 @@ pub fn set_autostart() -> std::io::Result<()> {
         return Err(std::io::Error::from_raw_os_error(r as i32));
     }
     Ok(())
+}
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// 시작 프로그램 값을 지운다(서비스로 설치한 뒤). 없으면 그대로.
+pub fn clear_autostart() {
+    // SAFETY: 널 끝 문자열.
+    unsafe {
+        RegDeleteKeyValueW(
+            HKEY_CURRENT_USER,
+            wide(RUN_KEY).as_ptr(),
+            wide("WebDesktop").as_ptr(),
+        );
+    }
+}
+
+/// 자기 자신을 관리자 권한(UAC)으로 `--install` 해 끝날 때까지 기다린다. 설치됐으면 true, 거절·실패면 false.
+pub fn elevate_install() -> bool {
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, WaitForSingleObject, INFINITE,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let (verb, file, args) = (
+        wide("runas"),
+        wide(&exe.to_string_lossy()),
+        wide("--install"),
+    );
+    // SAFETY: 문자열은 이 함수 동안 살아 있고, 돌려받은 프로세스 핸들은 닫는다.
+    unsafe {
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOCLOSEPROCESS;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = file.as_ptr();
+        info.lpParameters = args.as_ptr();
+        info.nShow = 1; // SW_SHOWNORMAL — 설치 결과 창을 보인다
+        if ShellExecuteExW(&mut info) == 0 || info.hProcess.is_null() {
+            return false;
+        }
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let mut code = 1;
+        GetExitCodeProcess(info.hProcess, &mut code);
+        CloseHandle(info.hProcess);
+        code == 0
+    }
 }
 
 /// `--autostart` 로 켜졌으면 창 없는 자기 자신을 띄우고 끝난다(로그인 때 콘솔 창이 남지 않게). 띄웠으면 true.

@@ -138,6 +138,7 @@ fn run(
     }
     // 연결 뒤에 만든다 — 바로 앞 세션의 도우미가 아직 복제를 쥐고 있으면 다음 프레임에 다시.
     let mut cap: Option<Capturer> = None;
+    let mut desk_warned = false;
     let mut cap_retry = Instant::now();
     let mut cap_warned = false;
     let mut video = Video::new();
@@ -272,6 +273,20 @@ fn run(
         let mut wrote = false;
         if connected && down_since.is_none() && now >= next_frame {
             next_frame = now + every;
+            // 잠금·UAC 로 입력 바탕 화면이 바뀌면 이 실을 옮기고 복제를 다시 만든다(SPEC 05). 사용자 권한이면 Winlogon 은 못 연다.
+            match crate::platform::desktop::follow_input() {
+                Ok(Some(name)) => {
+                    info!(event = "desktop.switch", session_id, name);
+                    cap = None;
+                    cap_retry = now;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    if !std::mem::replace(&mut desk_warned, true) {
+                        warn!(event = "desktop.open_failed", why = %e);
+                    }
+                }
+            }
             // 못 열면 1초 뒤 다시, 로그는 한 번만(앞 도우미가 복제를 쥐고 있거나 화면이 잠김).
             if cap.is_none() && now >= cap_retry {
                 match Capturer::new() {

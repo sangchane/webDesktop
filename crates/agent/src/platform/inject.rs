@@ -298,7 +298,11 @@ mod tests {
     #[test]
     fn stuck_ctrl_is_released_from_windows_state() {
         let ctrl = || unsafe { GetAsyncKeyState(0xA2) } as u16 & 0x8000 != 0;
-        assert!(send(&[key_input(key(0xE0).unwrap(), true)]));
+        // 앞 창이 관리자 권한이거나 화면이 잠겼으면 Windows 가 주입을 막는다 — 실패가 아니라 건너뜀.
+        if !send(&[key_input(key(0xE0).unwrap(), true)]) {
+            eprintln!("입력 주입이 막힘(관리자 창·잠김) — 건너뜀");
+            return;
+        }
         assert!(ctrl(), "Ctrl 누르기가 Windows 에 안 감");
         release_stuck_mods();
         assert!(!ctrl(), "Ctrl 이 눌린 채 남음");
