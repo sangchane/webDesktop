@@ -1,9 +1,9 @@
 <!-- NEXT-ACTION -->
 L 변경 · dev:build · SPEC 05 Windows 서비스(잠긴 PC 도 폰에서) — 배포·설치 끝, 정답지 절반 (커밋 e16611c·7c7e6b3, 2026-11-30)
-- 다음 할 일: ① UAC(관리자 권한 창)를 폰으로 승인하는 시험 1회 — `docs/specs/05-windows-service/tasks.md` 6번. ② 사용자 「키보드가 좀 불편」 — 무엇이 불편한지 물어 고침(노치 여백은 7c7e6b3 로 고침). ③ 리뷰에서 미룬 것: 자식 토큰 특권 줄이기(CreateRestrictedToken), Downloads 에서 관리자로 켤 때 DLL 끼워 넣기, 자식 바탕 화면 핸들 1개 누수, 판이 같아도 두 번 누르면 다시 설치.
+- 다음 할 일: ① UAC(관리자 권한 창)를 폰으로 승인하는 시험 1회 — `docs/specs/05-windows-service/tasks.md` 6번. ② 키보드: 노치 여백(7c7e6b3)·맨 위 탭·숫자 줄·마지막 탭 기억(c85a85f, 웹앱 판 ce7bc2ea) — 사용자 실기기 의견 대기. ③ 리뷰에서 미룬 것: 자식 토큰 특권 줄이기(CreateRestrictedToken), Downloads 에서 관리자로 켤 때 DLL 끼워 넣기, 자식 바탕 화면 핸들 1개 누수, 판이 같아도 두 번 누르면 다시 설치.
 - 주의: 자료 폴더 `C:\ProgramData\WebDesktop`(설정·키·로그)는 설치 뒤 SYSTEM·Administrators 만 — 로그는 관리자 PowerShell 로 읽는다. 끝난 이유는 `logs\fatal.log`.
 - 주의: 에이전트 실행 파일은 모르는 인자를 받아도 상주로 켜진다. 서비스가 있으면 두 번 누르기 = UAC 로 새 판 설치.
 - 시험: `scripts/verify.ps1`, `node --test tools/hub.test.mjs`(23), `node --test tools/agent.test.mjs`(6), `node --test tools/web.test.mjs`(13), `node tools/check-access.mjs`. 허브 배포는 `PATH` 에 `~/.cargo/bin`.
-- 허브 https://webdesktop-hub.sangchane87.workers.dev(판 7e9851d8 = fd4a7b6, 허브 코드 그대로) · 웹앱 https://webdesktop-app.sangchane87.workers.dev(판 810e4e5a = 7c7e6b3, 직전 6702d5d8) · 설치 파일 R2 webdesktop-releases/windows/webdesktop-agent.exe(sha256 94d4926a… = e16611c, 직전 c762fc24…) · 이 PC: 서비스 `WebDesktopAgent`(LocalSystem 자동 시작, `C:\Program Files\WebDesktop\webdesktop-agent.exe --service`) + 자식 `--session`(콘솔 세션). HKCU Run 은 지움. 다운로드 폴더 옛 판 4개는 2026-11-30 지움(사용자 요청).
+- 허브 https://webdesktop-hub.sangchane87.workers.dev(판 7e9851d8 = fd4a7b6, 허브 코드 그대로) · 웹앱 https://webdesktop-app.sangchane87.workers.dev(판 ce7bc2ea = c85a85f, 직전 810e4e5a) · 설치 파일 R2 webdesktop-releases/windows/webdesktop-agent.exe(sha256 94d4926a… = e16611c, 직전 c762fc24…) · 이 PC: 서비스 `WebDesktopAgent`(LocalSystem 자동 시작, `C:\Program Files\WebDesktop\webdesktop-agent.exe --service`) + 자식 `--session`(콘솔 세션). HKCU Run 은 지움. 다운로드 폴더 옛 판 4개는 2026-11-30 지움(사용자 요청).
 - 남은 확인(옛): Ctrl 눌림 재발 시 `input.stuck_mods`, iPhone·iPad 실기기, T11 SC-006, ICE 재시작(FR-010), T12 uptime, macOS(docs/specs/03-macos/START.md — 서비스 꼴은 SPEC 05 참고).
 <!-- /NEXT-ACTION -->
