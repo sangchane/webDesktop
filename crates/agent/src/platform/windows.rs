@@ -13,6 +13,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{
         CreateDirectoryW, CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_WRITE,
     },
+    System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
 };
 
 /// 자료 폴더·키 파일 ACL — 상속 끊고 SYSTEM·Administrators·주인만, 폴더 안 파일도 물려받음(OICI).
@@ -155,6 +156,42 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
         f.write_all(data)?;
         f.sync_all()
     }
+}
+
+/// 로그인 때 저절로 켜지는 자리(이 사용자 시작 프로그램). 값 = 지금 실행 파일 + `--autostart`.
+/// shortcut: 잠긴 화면·로그인 전에는 안 켜진다 — 첫 작업 2 의 SYSTEM 서비스가 들어오면 이 값을 지운다.
+pub fn set_autostart() -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let data = wide(&format!("\"{}\" --autostart", exe.display()));
+    // SAFETY: 문자열은 널 끝, 길이는 바이트 수(널 포함).
+    let r = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            wide(r"Software\Microsoft\Windows\CurrentVersion\Run").as_ptr(),
+            wide("WebDesktop").as_ptr(),
+            REG_SZ,
+            data.as_ptr().cast(),
+            (data.len() * 2) as u32,
+        )
+    };
+    if r != 0 {
+        return Err(std::io::Error::from_raw_os_error(r as i32));
+    }
+    Ok(())
+}
+
+/// `--autostart` 로 켜졌으면 창 없는 자기 자신을 띄우고 끝난다(로그인 때 콘솔 창이 남지 않게). 띄웠으면 true.
+pub fn respawn_hidden() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::env::current_exe()
+        .and_then(|exe| {
+            std::process::Command::new(exe)
+                .arg("--hidden")
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+        })
+        .is_ok()
 }
 
 #[cfg(test)]

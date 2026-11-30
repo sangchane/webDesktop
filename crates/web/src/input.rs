@@ -343,6 +343,14 @@ impl Converter {
         out
     }
 
+    /// 단축키 한 번(가상 키보드 AI 층) — 앞 키들은 수정키, 마지막이 그 키. 누른 차례대로 누르고 거꾸로 뗀다.
+    pub fn chord(&mut self, keys: &[u16]) -> Vec<Input> {
+        let mut out: Vec<Input> = keys.iter().map(|&h| self.key_ev(h, true)).collect();
+        out.extend(keys.iter().rev().map(|&h| self.key_ev(h, false)));
+        out.extend(self.release());
+        out
+    }
+
     /// 특수키 막대의 Ctrl·Alt·Win — 한 번 누르면 잡고, 다시 누르면 놓는다.
     pub fn toggle_mod(&mut self, hid: u16) -> Vec<Input> {
         if let Some(i) = self.latched.iter().position(|&h| h == hid) {
@@ -947,6 +955,24 @@ mod tests {
         let out = c.text("a\nb\nc");
         assert_eq!(texts(&out), ["a", "b", "c"]);
         assert_eq!(keys(&out).len(), 4);
+    }
+
+    #[test]
+    fn chord_presses_in_order_releases_in_reverse_and_drops_latch() {
+        let mut c = Converter::new();
+        c.toggle_mod(HID_ALT);
+        let out = c.chord(&[HID_SHIFT, HID_TAB]);
+        assert_eq!(
+            keys(&out),
+            [
+                (HID_SHIFT, true),
+                (HID_TAB, true),
+                (HID_TAB, false),
+                (HID_SHIFT, false),
+                (HID_ALT, false)
+            ]
+        );
+        assert!(c.latched().is_empty());
     }
 
     #[test]

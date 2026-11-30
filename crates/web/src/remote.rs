@@ -85,6 +85,11 @@ impl Kbd {
             }
             Act::Backspace if self.han.backspace() => self.conv.text(&self.han.buf),
             Act::Backspace => self.conv.tap_key(input::HID_BACKSPACE),
+            Act::Chord(keys, times) => {
+                self.han.clear();
+                self.conv.text_reset();
+                (0..times).flat_map(|_| self.conv.chord(keys)).collect()
+            }
             Act::Key(h) => {
                 self.han.clear();
                 self.conv.text_reset();

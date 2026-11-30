@@ -15,6 +15,8 @@ pub enum Act {
         shift: bool,
     },
     Key(u16),
+    /// 단축키(앞 키들 = 수정키, 마지막 = 그 키)를 n 번 — AI 층.
+    Chord(&'static [u16], u8),
     Backspace,
     /// 한글·영문을 바꿀 때 — 조합을 끝낸다(다음 자모가 앞 글자에 붙지 않게).
     Commit,
@@ -28,7 +30,44 @@ enum Layer {
     Letters,
     Symbols,
     Fn,
+    Ai,
 }
+
+const CTRL: u16 = 0xE0;
+const SHIFT: u16 = 0xE1;
+const ALT: u16 = 0xE2;
+const ESC: u16 = 0x29;
+
+/// AI 층 — Claude Code·Codex CLI 에서 자주 쓰는 키. (키 이름, 뜻, 키들, 횟수).
+/// 근거: code.claude.com/docs/en/interactive-mode, learn.chatgpt.com/codex/developer-commands (2026-11-30).
+/// 뜻은 Claude Code 기준. Codex 에서 다른 것: Ctrl+O = 마지막 답 복사, Ctrl+C = 끝내기, Esc 두 번 = 앞 메시지 고치기.
+type AiKey = (&'static str, &'static str, &'static [u16], u8);
+const AI_KEYS: [[AiKey; 4]; 4] = [
+    [
+        ("Esc", "중단", &[ESC], 1),
+        ("Esc×2", "되감기", &[ESC], 2),
+        ("⇧Tab", "모드", &[SHIFT, 0x2B], 1),
+        ("^C", "취소", &[CTRL, 0x06], 1),
+    ],
+    [
+        ("^J", "줄바꿈", &[CTRL, 0x0D], 1),
+        ("^R", "기록 찾기", &[CTRL, 0x15], 1),
+        ("^O", "대화 보기", &[CTRL, 0x12], 1),
+        ("^L", "화면 정리", &[CTRL, 0x0F], 1),
+    ],
+    [
+        ("^B", "뒤로 돌림", &[CTRL, 0x05], 1),
+        ("^T", "할 일", &[CTRL, 0x17], 1),
+        ("^G", "편집기", &[CTRL, 0x0A], 1),
+        ("^V", "이미지", &[CTRL, 0x19], 1),
+    ],
+    [
+        ("Alt P", "모델", &[ALT, 0x13], 1),
+        ("Alt T", "생각", &[ALT, 0x17], 1),
+        ("↑", "앞 입력", &[0x52], 1),
+        ("↓", "뒤 입력", &[0x51], 1),
+    ],
+];
 
 /// 두벌식 = QWERTY 자리. (영문, 한글, Shift 한글)
 const LETTERS: [(&str, &str, &str); 3] = [
@@ -240,6 +279,7 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
             <div class="vrow">
                 {toggle(txt("!#1"), "기호", off, |l, _, _| l.set(Layer::Symbols))}
                 {toggle(txt("Fn"), "기능키", off, |l, _, _| l.set(Layer::Fn))}
+                {toggle(txt("AI"), "AI 단축키", off, |l, _, _| l.set(Layer::Ai))}
                 {toggle(txt("한글"), "한글", ko.into(), |_, _, k| k.update(|v| *v = !*v))}
                 {key(txt("space"), Some("띄어쓰기"), "space", Act::Char { ch: ' ', hid: 0x2C, shift: false })}
                 {key(txt("."), None, "", Act::Char { ch: '.', hid: 0x37, shift: false })}
@@ -273,6 +313,7 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
             <div class="vrow">
                 {toggle(abc, "글자", off, |l, _, _| l.set(Layer::Letters))}
                 {toggle(txt("Fn"), "기능키", off, |l, _, _| l.set(Layer::Fn))}
+                {toggle(txt("AI"), "AI 단축키", off, |l, _, _| l.set(Layer::Ai))}
                 {key(txt("`"), None, "", Act::Char { ch: '`', hid: 0x35, shift: false })}
                 {key(txt("space"), Some("띄어쓰기"), "space", Act::Char { ch: ' ', hid: 0x2C, shift: false })}
                 {key(txt("~"), None, "", Act::Char { ch: '~', hid: 0x35, shift: true })}
@@ -303,6 +344,46 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
             <div class="vrow">
                 {toggle(abc, "글자", off, |l, _, _| l.set(Layer::Letters))}
                 {toggle(txt("!#1"), "기호", off, |l, _, _| l.set(Layer::Symbols))}
+                {toggle(txt("AI"), "AI 단축키", off, |l, _, _| l.set(Layer::Ai))}
+                {key(txt("space"), Some("띄어쓰기"), "space", Act::Char { ch: ' ', hid: 0x2C, shift: false })}
+                {key(txt("Enter"), None, "mod wide", Act::Key(HID_ENTER))}
+            </div>
+        }
+    };
+    // 키 이름 위, 뜻 아래 두 줄. 읽어 줄 이름은 「뜻 (키)」.
+    let ai = move || {
+        let rows = AI_KEYS
+            .iter()
+            .map(|row| {
+                let keys = row
+                    .iter()
+                    .map(|&(name, what, keys, times)| {
+                        view! {
+                            <button class="vk mod ai" aria-label=format!("{what} ({name})")
+                                on:pointerdown=move |e: PointerEvent| { e.prevent_default(); on.run(Act::Chord(keys, times)); }>
+                                <span>{name}</span><small>{what}</small>
+                            </button>
+                        }
+                    })
+                    .collect_view();
+                view! { <div class="vrow">{keys}</div> }
+            })
+            .collect_view();
+        let ch = |c: char, hid: u16, shift: bool| {
+            key(
+                Signal::stored(c.to_string()),
+                None,
+                "",
+                Act::Char { ch: c, hid, shift },
+            )
+        };
+        view! {
+            {rows}
+            <div class="vrow">
+                {toggle(abc, "글자", off, |l, _, _| l.set(Layer::Letters))}
+                {ch('/', 0x38, false)}
+                {ch('@', 0x1F, true)}
+                {ch('!', 0x1E, true)}
                 {key(txt("space"), Some("띄어쓰기"), "space", Act::Char { ch: ' ', hid: 0x2C, shift: false })}
                 {key(txt("Enter"), None, "mod wide", Act::Key(HID_ENTER))}
             </div>
@@ -315,6 +396,7 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
                 Layer::Letters => letters().into_any(),
                 Layer::Symbols => symbols().into_any(),
                 Layer::Fn => fns().into_any(),
+                Layer::Ai => ai().into_any(),
             }}
         </div>
     }

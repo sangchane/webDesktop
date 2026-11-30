@@ -142,6 +142,7 @@ fn run(
     let mut cap_warned = false;
     let mut video = Video::new();
     let mut inj = Injector::default();
+    crate::platform::inject::release_stuck_mods();
     let mut chans = Chans::default();
     let mut mid: Option<Mid> = None;
     let mut pt: Option<Pt> = None;

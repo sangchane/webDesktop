@@ -283,6 +283,33 @@ test('폰 가상 키보드: 한글 문장·Ctrl+C·F5 (SC-011)', async () => {
   await kb.waitFor({ state: 'detached' });
 });
 
+test('가상 키보드 AI 층: Claude Code·Codex 단축키가 한 번에 간다', async () => {
+  const sid = sessionOf(1);
+  await phone.getByRole('button', { name: '가상 키보드' }).tap();
+  const kb = phone.getByRole('group', { name: '가상 키보드' });
+  await kb.getByRole('button', { name: 'AI 단축키' }).tap();
+  const mark = (await inputs(phone, sid)).length;
+  await kb.getByRole('button', { name: '모드 (⇧Tab)' }).tap();
+  await kb.getByRole('button', { name: '되감기 (Esc×2)' }).tap();
+  await kb.getByRole('button', { name: '줄바꿈 (^J)' }).tap();
+  const keys = await eventually(async () => {
+    const v = (await inputs(phone, sid)).slice(mark).filter((i) => i.t === 'key');
+    return v.length >= 12 && v;
+  }, 'AI 단축키');
+  assert.deepEqual(keys.map((i) => [i.hid_usage, i.down]), [
+    [0xe1, true], [0x2b, true], [0x2b, false], [0xe1, false],
+    [HID.esc, true], [HID.esc, false], [HID.esc, true], [HID.esc, false],
+    [HID.ctrl, true], [0x0d, true], [0x0d, false], [HID.ctrl, false],
+  ]);
+  for (const b of await kb.locator('.vk').all()) {
+    const r = await b.boundingBox();
+    assert.ok(r.x >= 0 && r.x + r.width <= 390 && r.height >= 34, `${await b.textContent()}: ${JSON.stringify(r)}`);
+  }
+  await phone.screenshot({ path: join(OUT, 'remote-vkbd-ai-390.png') });
+  await phone.getByRole('button', { name: '가상 키보드' }).tap();
+  await kb.waitFor({ state: 'detached' });
+});
+
 test('가상 키보드 → 폰 자판으로 바꿔 쳐도 호스트 글이 지워지지 않는다', async () => {
   const sid = sessionOf(1);
   const from = (await inputs(phone, sid)).length;

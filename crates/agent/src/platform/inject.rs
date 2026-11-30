@@ -2,11 +2,11 @@
 use proto::{Input, MouseButton};
 use std::collections::HashSet;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE,
-    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
-    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_PAUSE,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_PAUSE,
 };
 
 /// 키 하나를 Windows 로 보내는 방법.
@@ -229,9 +229,6 @@ impl Injector {
     }
 
     pub fn release_all(&mut self) {
-        if self.keys.is_empty() && self.buttons.is_empty() {
-            return;
-        }
         let mut v: Vec<INPUT> = self
             .keys
             .drain()
@@ -244,7 +241,33 @@ impl Injector {
                 .map(|b| mouse(0, 0, 0, button_flag(b, false))),
         );
         send(&v);
+        release_stuck_mods();
     }
+}
+
+/// HID 수정키(0xE0~0xE7) 차례의 Windows 가상 키 — 왼 Ctrl·Shift·Alt·Win, 오른 Ctrl·Shift·Alt·Win.
+const MOD_VK: [i32; 8] = [0xA2, 0xA0, 0xA4, 0x5B, 0xA3, 0xA1, 0xA5, 0x5C];
+
+/// Windows 가 눌렸다고 보는 수정키를 놓는다. 세션 시작·끝에 부른다.
+/// 놓기가 장부 밖에서 사라진 때(관리자 창으로 가 막힌 놓기, 앞 에이전트가 죽음)도 다음 세션에 Ctrl 이 눌린 채 남지 않게.
+pub fn release_stuck_mods() {
+    let held: Vec<u16> = (0xE0..=0xE7u16)
+        .filter(|h| {
+            // SAFETY: 인자 하나를 받는 읽기 전용 호출.
+            let s = unsafe { GetAsyncKeyState(MOD_VK[(h - 0xE0) as usize]) };
+            s as u16 & 0x8000 != 0
+        })
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+    let v: Vec<INPUT> = held
+        .iter()
+        .filter_map(|&h| key(h))
+        .map(|k| key_input(k, false))
+        .collect();
+    let ok = send(&v);
+    tracing::warn!(event = "input.stuck_mods", hid = ?held, released = ok);
 }
 
 /// 오류·panic 으로 세션이 끝나도 눌린 키·버튼을 놓는다.
@@ -266,6 +289,16 @@ mod tests {
         assert_eq!(abs(1.5), 65535);
         assert_eq!(wheel(100.0), -120); // 아래로 한 칸
         assert_eq!(wheel(-100.0), 120);
+    }
+
+    /// 장부 밖에서 눌린 Ctrl(앞 세션의 놓기가 사라짐)을 Windows 상태로 찾아 놓는다. 실제 키 상태를 바꾼다.
+    #[test]
+    fn stuck_ctrl_is_released_from_windows_state() {
+        let ctrl = || unsafe { GetAsyncKeyState(0xA2) } as u16 & 0x8000 != 0;
+        assert!(send(&[key_input(key(0xE0).unwrap(), true)]));
+        assert!(ctrl(), "Ctrl 누르기가 Windows 에 안 감");
+        Injector::default().release_all();
+        assert!(!ctrl(), "Ctrl 이 눌린 채 남음");
     }
 
     #[test]

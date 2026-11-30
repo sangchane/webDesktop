@@ -41,6 +41,10 @@ fn main() -> ExitCode {
             }
         };
     }
+    // 로그인 때 시작 프로그램이 콘솔로 켠 것 — 창 없는 자신에게 넘기고 끝난다.
+    if std::env::args().nth(1).as_deref() == Some("--autostart") && platform::respawn_hidden() {
+        return ExitCode::SUCCESS;
+    }
     // WebRTC DTLS·SRTP 는 Windows CNG(str0m wincrypto) — OpenSSL·aws-lc 빌드 없음.
     str0m::crypto::from_feature_flags().install_process_default();
     let home = Home::from_env();
@@ -86,6 +90,12 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        // 등록한 PC 는 로그인 때 저절로 켜진다. 시험(WEBDESKTOP_HOME)은 사용자 시작 프로그램을 건드리지 않는다.
+        if std::env::var_os("WEBDESKTOP_HOME").is_none() {
+            if let Err(e) = platform::set_autostart() {
+                tracing::warn!(event = "autostart.failed", why = %e);
+            }
+        }
         match rt.block_on(resident::run(&cfg, &key)) {
             Stop::Reenroll => {
                 if let Err(e) = resident::forget(&home) {
