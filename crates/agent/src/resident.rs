@@ -25,19 +25,14 @@ pub fn hub_url() -> String {
     std::env::var("WEBDESKTOP_HUB").unwrap_or_else(|_| HUB_BUILT_IN.to_owned())
 }
 
-/// 에이전트 자료 폴더 — 설정·키·로그. 기본 `%ProgramData%\WebDesktop`, 시험은 `WEBDESKTOP_HOME`.
+/// 에이전트 자료 폴더 — 설정·키·로그. 기본 `%ProgramData%\WebDesktop`(맥 `~/Library/Application Support/WebDesktop`), 시험은 `WEBDESKTOP_HOME`.
 pub struct Home(pub PathBuf);
 
 impl Home {
     pub fn from_env() -> Self {
         let dir = std::env::var_os("WEBDESKTOP_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(
-                    std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into()),
-                )
-                .join("WebDesktop")
-            });
+            .unwrap_or_else(default_home);
         Self(dir)
     }
     fn config(&self) -> PathBuf {
@@ -49,6 +44,19 @@ impl Home {
     pub fn logs(&self) -> PathBuf {
         self.0.join("logs")
     }
+}
+
+#[cfg(windows)]
+fn default_home() -> PathBuf {
+    PathBuf::from(std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into()))
+        .join("WebDesktop")
+}
+
+/// shortcut: 사용자 폴더 — 로그인 창 접속(root 데몬)을 넣을 때 `/Library/Application Support` 로.
+#[cfg(target_os = "macos")]
+fn default_home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/tmp".into()))
+        .join("Library/Application Support/WebDesktop")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -128,7 +136,18 @@ fn normalize_code(s: &str) -> Option<String> {
 }
 
 fn device_name() -> String {
+    #[cfg(windows)]
     let n = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".into());
+    // 시스템 설정 「공유」의 컴퓨터 이름.
+    #[cfg(target_os = "macos")]
+    let n = std::process::Command::new("scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Mac".into());
     n.chars()
         .filter(|c| !c.is_control())
         .take(proto::NAME_MAX)
@@ -174,7 +193,11 @@ pub fn enroll(
             code,
             pubkey: B64.encode(key.verifying_key().as_bytes()),
             name: device_name(),
-            os: Os::Windows,
+            os: if cfg!(windows) {
+                Os::Windows
+            } else {
+                Os::Macos
+            },
             agent_version: env!("CARGO_PKG_VERSION").into(),
         };
         let body = serde_json::to_string(&req).map_err(|e| e.to_string())?;

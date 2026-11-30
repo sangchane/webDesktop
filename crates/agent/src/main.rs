@@ -1,4 +1,5 @@
-//! WebDesktop 에이전트(Windows). 두 번 눌러 켜면 등록 뒤 서비스로 설치(SPEC 05) — 서비스(`--service`)가 콘솔 세션에 자식(`--session`)을 띄운다.
+//! WebDesktop 에이전트(Windows·macOS). 맥은 로그인한 동안 상주하고 LaunchAgent 로 로그인 때 켜진다(SPEC 03).
+//! Windows: 두 번 눌러 켜면 등록 뒤 서비스로 설치(SPEC 05) — 서비스(`--service`)가 콘솔 세션에 자식(`--session`)을 띄운다.
 //! 등록 코드를 한 번 입력하면 그 뒤로는 저장한 키로 허브에 붙어 있다.
 mod ask;
 mod helper;
@@ -96,7 +97,7 @@ fn main() -> ExitCode {
             };
         }
     }
-    // WebRTC DTLS·SRTP 는 Windows CNG(str0m wincrypto) — OpenSSL·aws-lc 빌드 없음.
+    // WebRTC DTLS·SRTP 는 OS 것(Windows CNG wincrypto·맥 apple-crypto) — OpenSSL·aws-lc 빌드 없음.
     str0m::crypto::from_feature_flags().install_process_default();
     let home = Home::from_env();
     // 부모(ProgramData)는 그대로, 우리 폴더는 보호 ACL 로 — 다른 로컬 사용자가 파일을 끼워 넣지 못하게.
@@ -122,10 +123,15 @@ fn main() -> ExitCode {
         };
     }
     let _guard = init_log(&home, "agent");
+    // 화면 기록·손쉬운 사용 권한이 없으면 OS 확인 창을 띄운다(SPEC 03).
+    #[cfg(target_os = "macos")]
+    platform::request_permissions();
     // 서비스가 띄운 자식(SYSTEM, 콘솔 세션) — 등록을 묻지 않고, 사용자 시작 프로그램을 쓰지 않는다.
     let session = arg.as_deref() == Some("--session");
     // 두 번 눌러 켠 것(인자 없음) — 등록 뒤 서비스 설치를 권한다. 시험(WEBDESKTOP_HOME)은 건드리지 않는다.
-    let interactive = arg.is_none() && std::env::var_os("WEBDESKTOP_HOME").is_none();
+    // 맥은 서비스 설치가 아직 없다(SPEC 03) — 등록만 하고 그대로 상주한다.
+    let interactive =
+        cfg!(windows) && arg.is_none() && std::env::var_os("WEBDESKTOP_HOME").is_none();
     // 이미 서비스면 자료 폴더는 관리자만 읽는다 — 설정을 읽지 않고 이 파일로 새 판 설치만.
     if interactive && platform::service::installed() {
         println!("이미 서비스로 설치돼 있습니다. 이 파일로 바꿉니다. 관리자 권한 창에서 「예」를 누르세요.");

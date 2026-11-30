@@ -36,3 +36,10 @@
 
 ## 진행
 (맥 세션이 여기에 적는다)
+
+### 2026-12-01 — SPEC 03 최소판 (맥 세션)
+- 됨: `platform/macos/` — 캡처 ScreenCaptureKit(objc2 바인딩, 점 크기·커서 없음·바뀐 장만), 입력 CGEvent(HID → kVK 표, 수정키 플래그, 끌기·두 번 누르기, 유니코드 글자), 키 0600 파일·폴더 0700, LaunchAgent 자동 시작, 화면 기록·손쉬운 사용 권한 요청. str0m `apple-crypto`. `ask.rs` HOME, 기기 이름 `scutil --get ComputerName`, `os = macos`.
+- 확인: 맥에서 fmt·clippy(native·wasm)·test·deny 통과. `node --test tools/agent.test.mjs` 6/6 — 실제 맥 화면 1470×956 이 H.264 로 뷰어에 옴. 실제 커서 이동·Ctrl 놓기 시험 통과.
+- 버린 것: screencapturekit-rs — Swift 다리 빌드가 명령줄 도구(SDK 14.4)에서 실패.
+- 맥에서 시험 준비: `npm i`, `npx playwright install chromium`, `brew install trunk` 후 `crates/web` 에서 `trunk build --release`(로컬 허브가 `crates/web/dist` 를 요구).
+- 남은 일: ① Windows PC 에서 `scripts/verify.ps1` 로 cfg 변경 회귀 확인(맥에서 Windows 교차 빌드 불가 — openh264 C 빌드). ② 맥 설치 파일 배포 — 브라우저로 받은 맨 실행 파일은 실행 권한이 빠진다 → zip 또는 .pkg, 서명·공증, 웹앱 「기기 추가」에 Mac 단추(지금 문구 「Mac 설치 파일은 아직 없습니다」). ③ VideoToolbox 하드웨어 인코딩. ④ 로그인 창·잠긴 맥(LaunchDaemon, 키를 키체인으로). ⑤ 실기기 MAC_OS_PROMPTS 세기(목표 1).

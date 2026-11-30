@@ -143,6 +143,8 @@ function startWrangler(dir, port, persist) {
     // wrangler 의 빌드 명령이 cargo·worker-build 를 찾도록.
     env: { ...process.env, PATH: `${join(homedir(), '.cargo', 'bin')}${delimiter}${process.env.PATH}` },
     stdio: ['ignore', 'pipe', 'pipe'],
+    // 맥·리눅스는 프로세스 묶음으로 띄워 끌 때 workerd 까지 같이 끈다.
+    detached: process.platform !== 'win32',
   });
   let log = '';
   p.stdout.on('data', (d) => (log += d));
@@ -197,7 +199,8 @@ export function stopStack() {
   for (const { p, log } of procs) {
     if (process.env.HUB_TEST_LOG) console.log(log());
     try {
-      execSync(`taskkill /pid ${p.pid} /T /F`, { stdio: 'ignore' });
+      if (process.platform === 'win32') execSync(`taskkill /pid ${p.pid} /T /F`, { stdio: 'ignore' });
+      else process.kill(-p.pid, 'SIGTERM');
     } catch {}
   }
   // workerd 가 막 꺼져 파일을 잡고 있을 수 있다 — 몇 번 다시 시도.

@@ -7,13 +7,14 @@ import assert from 'node:assert/strict';
 import { spawn, execSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, delimiter } from 'node:path';
 import { chromium } from 'playwright';
 import { ROOT, HUB, OFFLINE, api, open, until, startStack, stopStack } from './stack.mjs';
 
 // AGENT_PROFILE=release 면 배포판으로 잰다(지연은 배포판 기준 — 디버그는 인코딩이 몇 배 느리다).
 const PROFILE = process.env.AGENT_PROFILE === 'release' ? 'release' : 'debug';
-const EXE = join(ROOT, `target/${PROFILE}/webdesktop-agent.exe`);
+const WIN = process.platform === 'win32';
+const EXE = join(ROOT, `target/${PROFILE}/webdesktop-agent${WIN ? '.exe' : ''}`);
 const HOME = mkdtempSync(join(tmpdir(), 'webdesktop-agent-'));
 const running = [];
 // 사용자 에이전트(ASK_PORT 47913)와 겹치지 않게.
@@ -21,7 +22,7 @@ const ASK_PORT = 47923;
 let browser;
 
 before(async () => {
-  execSync(`cargo build -q -p agent${PROFILE === 'release' ? ' --release' : ''}`, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, PATH: `${join(homedir(), '.cargo', 'bin')};${process.env.PATH}` } });
+  execSync(`cargo build -q -p agent${PROFILE === 'release' ? ' --release' : ''}`, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, PATH: `${join(homedir(), '.cargo', 'bin')}${delimiter}${process.env.PATH}` } });
   await startStack();
 });
 after(async () => {
@@ -67,13 +68,15 @@ test('코드 입력 → 등록 → 목록 켜짐 (틀린 코드는 다시 물음
   await waitFor('틀린 코드 안내', () => first.out.includes('코드가 맞지 않습니다'));
   first.p.stdin.write(`${code.slice(0, 4).toLowerCase()}-${code.slice(4)}\n`);
   const d = await waitFor('목록 켜짐', online);
-  assert.equal(d.os, 'windows');
+  assert.equal(d.os, WIN ? 'windows' : 'macos');
   assert.ok(first.out.includes('등록했습니다'), first.out);
   const cfg = JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8'));
   assert.equal(cfg.device_id, d.id);
   assert.equal(cfg.hub_url, HUB);
-  // 키는 DPAPI 로 잠긴 덩어리 — 씨앗 32바이트 그대로가 아니다.
-  assert.ok(statSync(join(HOME, 'device.key')).size > 100);
+  const key = statSync(join(HOME, 'device.key'));
+  // Windows 키는 DPAPI 로 잠긴 덩어리 — 씨앗 32바이트 그대로가 아니다. 맥은 주인만 읽는 파일(0600)에 씨앗 그대로(SPEC 03).
+  if (WIN) assert.ok(key.size > 100);
+  else assert.equal(key.mode & 0o777, 0o600);
 });
 
 test('허브가 조용한 연결로 보고 닫으면 다시 붙어 켜짐', async () => {

@@ -1,7 +1,7 @@
 //! 도우미 계층 — 세션 하나: str0m 피어, 캡처 → 인코딩 → 전송, 입력 주입 (04 「코드 구조」 helper).
 //! 허브에 직접 붙지 않는다. 신호는 상주(resident)가 넘겨주고(Cmd), 보낼 신호는 out 으로 돌려준다.
 mod stun;
-mod video;
+pub(crate) mod video;
 
 use crate::platform::{capture::Capturer, inject::Injector};
 use proto::{Control, EndReason, IceServer, Input, WsMsg};
@@ -290,9 +290,14 @@ fn run(
             // 못 열면 1초 뒤 다시, 로그는 한 번만(앞 도우미가 복제를 쥐고 있거나 화면이 잠김).
             if cap.is_none() && now >= cap_retry {
                 match Capturer::new() {
+                    #[cfg_attr(not(windows), allow(unused_mut))]
                     Ok(mut c) => {
-                        c.gpu = video.gpu_ok;
-                        video.set_device(c.device());
+                        // GPU 길(캡처 텍스처를 하드웨어 인코더로 바로)은 Windows 만.
+                        #[cfg(windows)]
+                        {
+                            c.gpu = video.gpu_ok;
+                            video.set_device(c.device());
+                        }
                         cap = Some(c);
                         cap_warned = false;
                     }
@@ -307,10 +312,13 @@ fn run(
             let mut fresh = false;
             match cap.as_mut().map(Capturer::next) {
                 Some(Ok(Some(f))) => {
+                    #[cfg(windows)]
                     match f.tex {
                         Some(t) => video.set_texture(t, f.width, f.height),
                         None => video.set_frame(&f.bgra, f.width, f.height),
                     }
+                    #[cfg(not(windows))]
+                    video.set_frame(&f.bgra, f.width, f.height);
                     last_sent = None;
                     fresh = true;
                 }
@@ -350,6 +358,7 @@ fn run(
                 }
             }
             // GPU 길이 실패했으면 캡처를 CPU 길로 돌리고 마지막 한 장을 CPU 로 읽어 둔다(다음 박자에 CPU 길로 보냄).
+            #[cfg(windows)]
             if let Some(t) = video.fallback_texture() {
                 if let Some(c) = cap.as_mut() {
                     c.gpu = false;

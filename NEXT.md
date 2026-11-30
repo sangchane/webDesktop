@@ -5,5 +5,5 @@ L 변경 · dev:build · SPEC 05 Windows 서비스(잠긴 PC 도 폰에서) — 
 - 주의: 에이전트 실행 파일은 모르는 인자를 받아도 상주로 켜진다. 서비스가 있으면 두 번 누르기 = UAC 로 새 판 설치.
 - 시험: `scripts/verify.ps1`, `node --test tools/hub.test.mjs`(23), `node --test tools/agent.test.mjs`(6), `node --test tools/web.test.mjs`(13), `node tools/check-access.mjs`. 허브 배포는 `PATH` 에 `~/.cargo/bin`.
 - 허브 https://webdesktop-hub.sangchane87.workers.dev(판 7e9851d8 = fd4a7b6, 허브 코드 그대로) · 웹앱 https://webdesktop-app.sangchane87.workers.dev(판 ce7bc2ea = c85a85f, 직전 810e4e5a) · 설치 파일 R2 webdesktop-releases/windows/webdesktop-agent.exe(sha256 94d4926a… = e16611c, 직전 c762fc24…) · 이 PC: 서비스 `WebDesktopAgent`(LocalSystem 자동 시작, `C:\Program Files\WebDesktop\webdesktop-agent.exe --service`) + 자식 `--session`(콘솔 세션). HKCU Run 은 지움. 다운로드 폴더 옛 판 4개는 2026-11-30 지움(사용자 요청).
-- 남은 확인(옛): Ctrl 눌림 재발 시 `input.stuck_mods`, iPhone·iPad 실기기, T11 SC-006, ICE 재시작(FR-010), T12 uptime, macOS(docs/specs/03-macos/START.md — 서비스 꼴은 SPEC 05 참고).
+- 남은 확인(옛): Ctrl 눌림 재발 시 `input.stuck_mods`, iPhone·iPad 실기기, T11 SC-006, ICE 재시작(FR-010), T12 uptime, macOS 에이전트 최소판은 맥에서 동작(SPEC 03, 2026-12-01 — 진행·남은 일은 docs/specs/03-macos/START.md 「진행」).
 <!-- /NEXT-ACTION -->

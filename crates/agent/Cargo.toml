@@ -25,10 +25,12 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
 tracing-appender = "0.2"
-str0m = { version = "0.26.0", default-features = false, features = ["wincrypto"] }
+# DTLS·SRTP 는 OS 것 — Windows CNG(wincrypto)·맥 Security(apple-crypto). 기능은 아래 OS 별 표에서 켠다.
+str0m = { version = "0.26.0", default-features = false }
 openh264 = "0.9.10"
 
 [target.'cfg(windows)'.dependencies]
+str0m = { version = "0.26.0", default-features = false, features = ["wincrypto"] }
 # 화면 캡처(DXGI·D3D11 COM)·하드웨어 인코딩(Media Foundation) — COM 감싸개가 있는 windows 크레이트. 나머지 OS 호출은 windows-sys.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant"] }
 windows-service = "0.8"
@@ -46,3 +48,15 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+str0m = { version = "0.26.0", default-features = false, features = ["apple-crypto"] }
+# 화면 캡처(ScreenCaptureKit)·입력(CGEvent) — objc2 계열(MIT, Swift 다리 없음).
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-screen-capture-kit = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-foundation = "0.3"
+block2 = "0.6"

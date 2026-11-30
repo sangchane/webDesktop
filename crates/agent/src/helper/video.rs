@@ -2,9 +2,13 @@
 #[cfg(windows)]
 use crate::platform::encode::{i420_to_nv12, HwH264};
 use openh264::encoder::{BitRate, Complexity, Encoder, EncoderConfig, FrameRate, Level, UsageType};
-use openh264::formats::{BgraSliceU8, YUVBuffer, YUVSource};
+#[cfg(windows)]
+use openh264::formats::YUVSource;
+use openh264::formats::{BgraSliceU8, YUVBuffer};
 use openh264::OpenH264API;
-use tracing::{info, warn};
+use tracing::info;
+#[cfg(windows)]
+use tracing::warn;
 #[cfg(windows)]
 use windows::core::Interface;
 #[cfg(windows)]
@@ -46,7 +50,9 @@ pub struct Video {
     /// 하드웨어 인코더(먼저 씀). 한 번 실패하면 이 세션은 openh264 로만.
     #[cfg(windows)]
     hw: Option<(HwH264, usize, usize)>,
+    #[cfg(windows)]
     hw_off: bool,
+    #[cfg(windows)]
     nv12: Vec<u8>,
     /// GPU 길: 캡처 장치와 마지막 한 장(그래픽카드 안 사본, 줄이기 전 크기).
     #[cfg(windows)]
@@ -54,7 +60,9 @@ pub struct Video {
     #[cfg(windows)]
     tex: Option<(ID3D11Texture2D, usize, usize)>,
     /// GPU 길을 써도 되나(한 번 실패하면 이 세션은 CPU 길). 캡처가 이 값을 따른다.
+    #[cfg(windows)]
     pub gpu_ok: bool,
+    #[cfg(windows)]
     gpu_failed: bool,
     /// 마지막 화면(줄여 YUV 로 바꾼 것) — 화면이 안 바뀌어도 키프레임·유지 재전송에 쓴다.
     /// 바뀔 때 한 번만 바꿔 둔다 — 다시 보낼 때마다 1080p 를 다시 바꾸면 프레임마다 수십 ms 든다(지연 개선 2026-11-24).
@@ -68,13 +76,17 @@ impl Video {
             enc: None,
             #[cfg(windows)]
             hw: None,
+            #[cfg(windows)]
             hw_off: false,
+            #[cfg(windows)]
             nv12: vec![],
             #[cfg(windows)]
             device: None,
             #[cfg(windows)]
             tex: None,
+            #[cfg(windows)]
             gpu_ok: true,
+            #[cfg(windows)]
             gpu_failed: false,
             last: None,
             keyframe: true,
