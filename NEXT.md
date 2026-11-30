@@ -1,10 +1,9 @@
 <!-- NEXT-ACTION -->
-M · dev:build · Ctrl 눌림 대비·자동 시작·AI 단축키 층(그림·탭 이동)·Codex 리뷰 반영 배포 끝(커밋 046a81f, 2026-11-30)
-- 다음 할 일: ① 사용자 폰 접속 뒤 Ctrl 이 또 눌린 듯하면 에이전트 로그 `input.stuck_mods` 확인(원인 미재현. Codex 리뷰가 찾은 유력 후보 — 폰에서 Ctrl 을 잡은 채 다른 앱으로 감 — 은 67da3ea 로 고침. 에이전트는 세션 시작에 Windows 상태로 수정키를 놓음). ② 잠긴 PC 도 폰에서 열기(첫 작업 2 — Windows 서비스, SC-004. 사용자에게는 번호 말고 이렇게 말한다). 들어오면 HKCU Run `WebDesktop` 값을 지운다. ③ 사용자 순서(2026-11-25): 웹 푸시, 클립보드(FR-011). 폰 마이크는 맨 마지막.
-- Codex 리뷰(2026-11-30) 남은 것: 웹앱 `session.rs` send 가 전송 실패를 무시 — 에이전트가 채널 닫힘·끊김에 모두 놓으므로 미룸.
-- 주의: 에이전트 실행 파일은 모르는 인자(`--help` 도)를 받아도 상주 에이전트로 켜진다 — 같은 PC 에서 켜면 돌던 에이전트가 「Replaced」로 끝난다.
-- 시험: `scripts/verify.ps1`, `node --test tools/hub.test.mjs`(23), `node --test tools/agent.test.mjs`(6), `node --test tools/web.test.mjs`(13), `node tools/check-access.mjs`. 허브 배포는 `PATH` 에 `~/.cargo/bin` 이 있어야 함.
-- 허브 https://webdesktop-hub.sangchane87.workers.dev(판 7e9851d8 = 커밋 fd4a7b6 — 이번엔 허브 코드 안 바뀜) · 웹앱 https://webdesktop-app.sangchane87.workers.dev(판 6702d5d8 = 커밋 046a81f, 직전 29295385) · 설치 파일 R2 webdesktop-releases/windows/webdesktop-agent.exe(sha256 c762fc24… = 커밋 046a81f, 직전 0db821b2…) · 에이전트 이 PC 에서 실행 중(`C:\Users\dev\Downloads\webdesktop-agent.exe` 046a81f 판, 창 없이 PID 43384 — 사용자 것, 끄지 않음. 로그인 때 HKCU Run `WebDesktop` 으로 저절로 켜짐. 직전 판 같은 폴더 `webdesktop-agent.3bfca11.exe`·`webdesktop-agent.fd4a7b6.exe`, 11-24 판 `webdesktop-agent.old.exe`)
-- 아이폰 `?bench=10` 주소는 측정 모드 — 평소 주소는 `/`.
-- 남은 확인(옛): C6 손맛, iPhone·iPad 실기기, T11 SC-006, ICE 재시작(FR-010), T12 `node tools/report.mjs --uptime DEV`, macOS(첫 작업 3 — docs/specs/03-macos/START.md).
+L 변경 · dev:build · SPEC 05 Windows 서비스(잠긴 PC 도 폰에서) — 배포·설치 끝, 정답지 절반 (커밋 e16611c·7c7e6b3, 2026-11-30)
+- 다음 할 일: ① UAC(관리자 권한 창)를 폰으로 승인하는 시험 1회 — `docs/specs/05-windows-service/tasks.md` 6번. ② 사용자 「키보드가 좀 불편」 — 무엇이 불편한지 물어 고침(노치 여백은 7c7e6b3 로 고침). ③ 리뷰에서 미룬 것: 자식 토큰 특권 줄이기(CreateRestrictedToken), Downloads 에서 관리자로 켤 때 DLL 끼워 넣기, 자식 바탕 화면 핸들 1개 누수, 판이 같아도 두 번 누르면 다시 설치.
+- 주의: 자료 폴더 `C:\ProgramData\WebDesktop`(설정·키·로그)는 설치 뒤 SYSTEM·Administrators 만 — 로그는 관리자 PowerShell 로 읽는다. 끝난 이유는 `logs\fatal.log`.
+- 주의: 에이전트 실행 파일은 모르는 인자를 받아도 상주로 켜진다. 서비스가 있으면 두 번 누르기 = UAC 로 새 판 설치.
+- 시험: `scripts/verify.ps1`, `node --test tools/hub.test.mjs`(23), `node --test tools/agent.test.mjs`(6), `node --test tools/web.test.mjs`(13), `node tools/check-access.mjs`. 허브 배포는 `PATH` 에 `~/.cargo/bin`.
+- 허브 https://webdesktop-hub.sangchane87.workers.dev(판 7e9851d8 = fd4a7b6, 허브 코드 그대로) · 웹앱 https://webdesktop-app.sangchane87.workers.dev(판 810e4e5a = 7c7e6b3, 직전 6702d5d8) · 설치 파일 R2 webdesktop-releases/windows/webdesktop-agent.exe(sha256 94d4926a… = e16611c, 직전 c762fc24…) · 이 PC: 서비스 `WebDesktopAgent`(LocalSystem 자동 시작, `C:\Program Files\WebDesktop\webdesktop-agent.exe --service`) + 자식 `--session`(콘솔 세션). HKCU Run 은 지움. 옛 판 `C:\Users\dev\Downloads\webdesktop-agent*.exe` 남음.
+- 남은 확인(옛): Ctrl 눌림 재발 시 `input.stuck_mods`, iPhone·iPad 실기기, T11 SC-006, ICE 재시작(FR-010), T12 uptime, macOS(docs/specs/03-macos/START.md — 서비스 꼴은 SPEC 05 참고).
 <!-- /NEXT-ACTION -->
