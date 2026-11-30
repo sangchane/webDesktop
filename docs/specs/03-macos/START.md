@@ -25,7 +25,9 @@
 10. **설정 폴더**: `resident.rs:32` `Home::from_env` 가 `ProgramData` 아래(`C:\ProgramData\WebDesktop`). 맥은 `WEBDESKTOP_HOME` 이 없으면 `/Library/Application Support/WebDesktop`(root) 또는 `~/Library/Application Support/WebDesktop`(사용자 실행)으로.
 11. **크립토 설치**: `main.rs` 가 `str0m::crypto::from_feature_flags()` — 1번에서 `apple-crypto` 를 켜면 코드 그대로 된다.
 12. **알려진 함정**: 에이전트 실행 파일은 모르는 인자(`--help` 포함)를 받아도 상주 에이전트로 켜진다. 같은 기기 키로 둘을 켜면 먼저 켠 쪽이 「Replaced」로 끝난다. 맥은 맥용으로 새로 등록해 다른 기기로 뜬다.
-13. **자동 시작 없음**: Windows 에이전트는 아직 로그인·부팅 때 저절로 켜지지 않는다(2026-11-27 재부팅 뒤 웹앱에 「꺼짐」). 맥은 첫 작업 3 범위에 LaunchDaemon/LaunchAgent(로그인 창 접속, FR-014)가 들어 있다.
+13. **자동 시작**(3bfca11): Windows 에이전트는 등록한 뒤 HKCU Run 에 `--autostart` 로 들어가고, 로그인 때 창 없는 자신을 다시 띄운다(`platform/windows.rs` `set_autostart`·`respawn_hidden`, `main.rs`). 맥은 같은 이름 두 함수를 LaunchAgent(`~/Library/LaunchAgents`)로 채우거나 빈 함수로 두고, 로그인 창 접속(FR-014)은 LaunchDaemon 으로.
+14. **수정키 놓기**(3bfca11): `inject::release_stuck_mods` 가 세션 시작·끝에 OS 가 눌렸다고 보는 수정키를 놓는다. 맥은 `CGEventSourceFlagsState` 로 같은 일을 한다.
+15. **가상 키보드 AI 층**(3bfca11): 웹앱 쪽이라 맥도 그대로 쓴다. Claude Code·Codex 단축키는 맥 터미널에서도 Cmd 가 아니라 Ctrl 이다.
 
 ## 맥에서 처음 할 일
 1. `rustup`·`node`·`npm i`(playwright) 설치, `cargo build -p agent` 로 위 1·2 오류부터 본다.
