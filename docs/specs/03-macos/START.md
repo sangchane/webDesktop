@@ -16,6 +16,17 @@
 4. `scripts/verify.ps1` 은 PowerShell — 맥은 `brew install powershell` 후 `pwsh scripts/verify.ps1`, 또는 안의 cargo 명령을 그대로.
 5. 시험 `tools/agent.test.mjs` 는 실제 에이전트를 띄워 실제 화면을 받는다 — 맥에서는 화면 기록 권한을 먼저 준다.
 
+## 11-24 뒤 Windows 에이전트에 더해진 것 (2026-11-30, 커밋 fd4a7b6 기준 — 맥도 같은 이름으로 맞춘다)
+6. **하드웨어 인코딩**(374687c·2fc6937, DL-23): `platform/encode.rs` `HwH264::{new, is_gpu, encode(nv12), encode_texture}` = Media Foundation, `i420_to_nv12`. GPU 길은 캡처 텍스처(`Capturer::device()`·`Capturer::read`)를 그래픽카드 안에서 바로 넘긴다. `helper/video.rs` 의 `hw`·`device`·`tex` 필드와 그 줄들이 `#[cfg(windows)]` — 맥은 같은 자리에 VideoToolbox(`CVPixelBuffer`/`IOSurface` 를 바로 받는 길)를 넣거나, 처음엔 `#[cfg(windows)]` 를 그대로 두고 openh264 CPU 길만으로 시작한다(`gpu_ok=false`).
+   - 맥 `Capturer` 는 `device()` 가 없다 — `helper/mod.rs:279` `video.set_device(c.device())` 가 Windows 전용이 되게 cfg 로 묶는다.
+7. **입력 지연 상수**(e6cb4a8): `INPUT_SETTLE_MS`(입력 20ms 뒤 바로 찍기)는 `helper` 공통 — 맥 캡처도 「바뀐 장만 Some」 규칙을 지키면 그대로 쓴다.
+8. **Claude Code 권한 요청**(6780960, FR-023·DL-24): `ask.rs` 는 OS 공통(127.0.0.1 포트 + `curl` 훅). 맥에서 고칠 것 하나 — `ask.rs:336` `install_hook` 이 사용자 폴더를 `USERPROFILE` 로만 찾는다. 맥은 `HOME` 을 더한다. 훅 명령의 `curl` 은 맥 기본 설치에 있다.
+9. **QA 고침**(fd4a7b6): 막힌 키 놓기 재시도가 `inject.rs` `Injector::release_all` 에 있다 — 맥 `Injector` 도 `apply`·`release_all`·`Drop` 세 개를 같은 뜻으로 둔다.
+10. **설정 폴더**: `resident.rs:32` `Home::from_env` 가 `ProgramData` 아래(`C:\ProgramData\WebDesktop`). 맥은 `WEBDESKTOP_HOME` 이 없으면 `/Library/Application Support/WebDesktop`(root) 또는 `~/Library/Application Support/WebDesktop`(사용자 실행)으로.
+11. **크립토 설치**: `main.rs` 가 `str0m::crypto::from_feature_flags()` — 1번에서 `apple-crypto` 를 켜면 코드 그대로 된다.
+12. **알려진 함정**: 에이전트 실행 파일은 모르는 인자(`--help` 포함)를 받아도 상주 에이전트로 켜진다. 같은 기기 키로 둘을 켜면 먼저 켠 쪽이 「Replaced」로 끝난다. 맥은 맥용으로 새로 등록해 다른 기기로 뜬다.
+13. **자동 시작 없음**: Windows 에이전트는 아직 로그인·부팅 때 저절로 켜지지 않는다(2026-11-27 재부팅 뒤 웹앱에 「꺼짐」). 맥은 첫 작업 3 범위에 LaunchDaemon/LaunchAgent(로그인 창 접속, FR-014)가 들어 있다.
+
 ## 맥에서 처음 할 일
 1. `rustup`·`node`·`npm i`(playwright) 설치, `cargo build -p agent` 로 위 1·2 오류부터 본다.
 2. 운영 허브에 붙이려면 등록 코드가 필요 — 웹앱 「기기 추가」(사용자 카카오 로그인). Cloudflare 배포가 필요하면 맥에서 `npx wrangler login`(같은 계정, AGENTS.md — 값은 옮겨 적지 않는다).
