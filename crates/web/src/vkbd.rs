@@ -210,9 +210,23 @@ fn start_repeat(on: Callback<Act>, a: Act) {
     }
 }
 
+thread_local! {
+    /// 마지막에 쓴 탭 — 키보드를 닫았다 열어도 그 탭으로(터미널에서 단축키 탭을 계속 쓸 때).
+    static LAST: std::cell::Cell<Layer> = const { std::cell::Cell::new(Layer::Letters) };
+}
+
+/// 맨 위 탭 — (보이는 이름, 읽어 줄 이름, 층). 사용자 2026-11-30 「특수문자나 숫자 쓰기 불편하고 단축 버튼 찾기 힘들더라」.
+const TABS: [(&str, &str, Layer); 4] = [
+    ("가·A", "글자", Layer::Letters),
+    ("123·#", "숫자·기호", Layer::Symbols),
+    ("F1·→", "기능키", Layer::Fn),
+    ("단축키", "AI 단축키", Layer::Ai),
+];
+
 #[component]
 pub fn VKbd(on: Callback<Act>) -> impl IntoView {
-    let layer = RwSignal::new(Layer::Letters);
+    let layer = RwSignal::new(LAST.with(|l| l.get()));
+    Effect::new(move || LAST.with(|l| l.set(layer.get())));
     let shift = RwSignal::new(false);
     let ko = RwSignal::new(false);
     on_cleanup(stop_repeat);
@@ -248,7 +262,6 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
         }
     };
     let txt = |s: &'static str| Signal::stored(s.to_string());
-    let off = Signal::stored(false);
 
     let letters = move || {
         let rows = LETTERS.iter().enumerate().map(|(r, &(en, k, ks))| {
@@ -282,12 +295,22 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
                 _ => view! { <div class="vrow">{keys}</div> }.into_any(),
             }
         }).collect_view();
+        // 숫자는 글자 화면에도 늘 둔다.
+        let digits = SYMBOLS[0]
+            .iter()
+            .map(|&(ch, hid, shift)| {
+                key(
+                    Signal::stored(ch.to_string()),
+                    None,
+                    "",
+                    Act::Char { ch, hid, shift },
+                )
+            })
+            .collect_view();
         view! {
+            <div class="vrow">{digits}</div>
             {rows}
             <div class="vrow">
-                {toggle(txt("!#1"), "기호", off, |l, _, _| l.set(Layer::Symbols))}
-                {toggle(txt("Fn"), "기능키", off, |l, _, _| l.set(Layer::Fn))}
-                {toggle(txt("AI"), "AI 단축키", off, |l, _, _| l.set(Layer::Ai))}
                 {toggle(txt("한글"), "한글", ko.into(), |_, _, k| k.update(|v| *v = !*v))}
                 {key(txt("space"), Some("띄어쓰기"), "space", Act::Char { ch: ' ', hid: 0x2C, shift: false })}
                 {key(txt("."), None, "", Act::Char { ch: '.', hid: 0x37, shift: false })}
@@ -295,7 +318,6 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
             </div>
         }
     };
-    let abc = Signal::derive(move || if ko.get() { "가" } else { "ABC" }.to_string());
     let symbols = move || {
         let rows = SYMBOLS
             .iter()
@@ -319,9 +341,6 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
         view! {
             {rows}
             <div class="vrow">
-                {toggle(abc, "글자", off, |l, _, _| l.set(Layer::Letters))}
-                {toggle(txt("Fn"), "기능키", off, |l, _, _| l.set(Layer::Fn))}
-                {toggle(txt("AI"), "AI 단축키", off, |l, _, _| l.set(Layer::Ai))}
                 {key(txt("`"), None, "", Act::Char { ch: '`', hid: 0x35, shift: false })}
                 {key(txt("space"), Some("띄어쓰기"), "space", Act::Char { ch: ' ', hid: 0x2C, shift: false })}
                 {key(txt("~"), None, "", Act::Char { ch: '~', hid: 0x35, shift: true })}
@@ -350,9 +369,6 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
         view! {
             {rows}
             <div class="vrow">
-                {toggle(abc, "글자", off, |l, _, _| l.set(Layer::Letters))}
-                {toggle(txt("!#1"), "기호", off, |l, _, _| l.set(Layer::Symbols))}
-                {toggle(txt("AI"), "AI 단축키", off, |l, _, _| l.set(Layer::Ai))}
                 {key(txt("space"), Some("띄어쓰기"), "space", Act::Char { ch: ' ', hid: 0x2C, shift: false })}
                 {key(txt("Enter"), None, "mod wide", Act::Key(HID_ENTER))}
             </div>
@@ -388,7 +404,6 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
         view! {
             {rows}
             <div class="vrow">
-                {toggle(abc, "글자", off, |l, _, _| l.set(Layer::Letters))}
                 {ch('/', 0x38, false)}
                 {ch('@', 0x1F, true)}
                 {ch('!', 0x1E, true)}
@@ -400,6 +415,15 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
 
     view! {
         <div class="vkbd" role="group" aria-label="가상 키보드" on:touchstart=|_| ()>
+            <div class="vtabs">
+                {TABS.map(|(label, aria, l)| view! {
+                    <button class="vtab" class:on=move || layer.get() == l aria-label=aria
+                        aria-pressed=move || (layer.get() == l).to_string()
+                        on:pointerdown=move |e: PointerEvent| { e.prevent_default(); layer.set(l); }>
+                        {label}
+                    </button>
+                }).collect_view()}
+            </div>
             {move || match layer.get() {
                 Layer::Letters => letters().into_any(),
                 Layer::Symbols => symbols().into_any(),

@@ -89,6 +89,9 @@
     /* 가상 키보드 — 무대 아래쪽을 덮는다. 무대는 1·2줄에 걸쳐 크기가 그대로라 PC 화면이 줄지 않는다(사용자 2026-11-24). 키 높이는 세로 폰 44px 안팎, 가로 폰 34px 이상. */
     .vkbd { grid-row: 2; grid-column: 1; position: relative; z-index: 1; display: grid; gap: 6px; padding: 6px max(4px, env(safe-area-inset-right)) 6px max(4px, env(safe-area-inset-left)); background: var(--surface-1); touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
     .vrow { display: flex; gap: 4px; }
+    .vtabs { display: flex; gap: 4px; }
+    .vtab { flex: 1 1 0; min-width: 0; height: 32px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-muted); font-size: 14px; }
+    .vtab.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
     .vrow.inset { padding-inline: 5%; }
     .vk { flex: 1 1 0; min-width: 0; height: clamp(34px, 5.5dvh, 46px); padding: 0; border: 0; border-radius: 8px; background: var(--surface-2); font-size: 18px; }
     .vk.mod { background: var(--hairline); font-size: 14px; }

@@ -317,6 +317,7 @@ test('가상 키보드 → 폰 자판으로 바꿔 쳐도 호스트 글이 지�
   const from = (await inputs(phone, sid)).length;
   await phone.getByRole('button', { name: '가상 키보드' }).tap();
   const kb = phone.getByRole('group', { name: '가상 키보드' });
+  await kb.getByRole('button', { name: '글자' }).tap(); // 마지막 탭(단축키)을 기억하고 연다
   for (const k of 'ab') await kb.getByRole('button', { name: k, exact: true }).tap();
   await phone.getByRole('button', { name: '더 보기' }).tap();
   await phone.getByRole('button', { name: /폰 자판 열기/ }).tap();
