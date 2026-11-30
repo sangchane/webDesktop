@@ -289,17 +289,19 @@ test('가상 키보드 AI 층: Claude Code·Codex 단축키가 한 번에 간다
   const kb = phone.getByRole('group', { name: '가상 키보드' });
   await kb.getByRole('button', { name: 'AI 단축키' }).tap();
   const mark = (await inputs(phone, sid)).length;
-  await kb.getByRole('button', { name: '모드 (⇧Tab)' }).tap();
-  await kb.getByRole('button', { name: '되감기 (Esc×2)' }).tap();
-  await kb.getByRole('button', { name: '줄바꿈 (^J)' }).tap();
+  await kb.getByRole('button', { name: '모드 (Shift+Tab)' }).tap();
+  await kb.getByRole('button', { name: '되감기 (Esc 두 번)' }).tap();
+  await kb.getByRole('button', { name: '줄바꿈 (Ctrl+J)' }).tap();
+  await kb.getByRole('button', { name: '창 바꾸기 (Alt+Tab)' }).tap();
   const keys = await eventually(async () => {
     const v = (await inputs(phone, sid)).slice(mark).filter((i) => i.t === 'key');
-    return v.length >= 12 && v;
+    return v.length >= 16 && v;
   }, 'AI 단축키');
   assert.deepEqual(keys.map((i) => [i.hid_usage, i.down]), [
     [0xe1, true], [0x2b, true], [0x2b, false], [0xe1, false],
     [HID.esc, true], [HID.esc, false], [HID.esc, true], [HID.esc, false],
     [HID.ctrl, true], [0x0d, true], [0x0d, false], [HID.ctrl, false],
+    [0xe2, true], [0x2b, true], [0x2b, false], [0xe2, false],
   ]);
   for (const b of await kb.locator('.vk').all()) {
     const r = await b.boundingBox();

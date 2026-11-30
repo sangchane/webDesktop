@@ -38,34 +38,42 @@ const SHIFT: u16 = 0xE1;
 const ALT: u16 = 0xE2;
 const ESC: u16 = 0x29;
 
-/// AI 층 — Claude Code·Codex CLI 에서 자주 쓰는 키. (키 이름, 뜻, 키들, 횟수).
-/// 근거: code.claude.com/docs/en/interactive-mode, learn.chatgpt.com/codex/developer-commands (2026-11-30).
+/// AI 층 — Claude Code·Codex CLI 에서 자주 쓰는 키 + 터미널 탭·창 이동. (그림, 뜻, 키 이름, 키들, 횟수).
+/// 근거: code.claude.com/docs/en/interactive-mode, learn.chatgpt.com/codex/developer-commands (2026-11-30). 탭 키는 Windows Terminal 기본.
 /// 뜻은 Claude Code 기준. Codex 에서 다른 것: Ctrl+O = 마지막 답 복사, Ctrl+C = 끝내기, Esc 두 번 = 앞 메시지 고치기.
-type AiKey = (&'static str, &'static str, &'static [u16], u8);
-const AI_KEYS: [[AiKey; 4]; 4] = [
+/// 그림은 iOS·Android 기본 글꼴에 있는 글자만(그림 글자 아님). 뜻을 크게, 키는 작게 — 사용자 2026-11-30 「직관적으로 내가 보면 알 수 있게」.
+type AiKey = (&'static str, &'static str, &'static str, &'static [u16], u8);
+const TAB: u16 = 0x2B;
+const AI_KEYS: [[AiKey; 4]; 5] = [
     [
-        ("Esc", "중단", &[ESC], 1),
-        ("Esc×2", "되감기", &[ESC], 2),
-        ("⇧Tab", "모드", &[SHIFT, 0x2B], 1),
-        ("^C", "취소", &[CTRL, 0x06], 1),
+        ("‹", "이전 탭", "Ctrl+Shift+Tab", &[CTRL, SHIFT, TAB], 1),
+        ("›", "다음 탭", "Ctrl+Tab", &[CTRL, TAB], 1),
+        ("+", "새 탭", "Ctrl+Shift+T", &[CTRL, SHIFT, 0x17], 1),
+        ("❐", "창 바꾸기", "Alt+Tab", &[ALT, TAB], 1),
     ],
     [
-        ("^J", "줄바꿈", &[CTRL, 0x0D], 1),
-        ("^R", "기록 찾기", &[CTRL, 0x15], 1),
-        ("^O", "대화 보기", &[CTRL, 0x12], 1),
-        ("^L", "화면 정리", &[CTRL, 0x0F], 1),
+        ("■", "중단", "Esc", &[ESC], 1),
+        ("↶", "되감기", "Esc 두 번", &[ESC], 2),
+        ("⇆", "모드", "Shift+Tab", &[SHIFT, TAB], 1),
+        ("✕", "취소", "Ctrl+C", &[CTRL, 0x06], 1),
     ],
     [
-        ("^B", "뒤로 돌림", &[CTRL, 0x05], 1),
-        ("^T", "할 일", &[CTRL, 0x17], 1),
-        ("^G", "편집기", &[CTRL, 0x0A], 1),
-        ("^V", "이미지", &[CTRL, 0x19], 1),
+        ("↵", "줄바꿈", "Ctrl+J", &[CTRL, 0x0D], 1),
+        ("↺", "기록 찾기", "Ctrl+R", &[CTRL, 0x15], 1),
+        ("☰", "대화 보기", "Ctrl+O", &[CTRL, 0x12], 1),
+        ("▢", "화면 정리", "Ctrl+L", &[CTRL, 0x0F], 1),
     ],
     [
-        ("Alt P", "모델", &[ALT, 0x13], 1),
-        ("Alt T", "생각", &[ALT, 0x17], 1),
-        ("↑", "앞 입력", &[0x52], 1),
-        ("↓", "뒤 입력", &[0x51], 1),
+        ("⇣", "뒤로 돌리기", "Ctrl+B", &[CTRL, 0x05], 1),
+        ("✓", "할 일", "Ctrl+T", &[CTRL, 0x17], 1),
+        ("✎", "편집기", "Ctrl+G", &[CTRL, 0x0A], 1),
+        ("▣", "이미지", "Ctrl+V", &[CTRL, 0x19], 1),
+    ],
+    [
+        ("◆", "모델", "Alt+P", &[ALT, 0x13], 1),
+        ("✱", "생각 모드", "Alt+T", &[ALT, 0x17], 1),
+        ("↑", "앞 입력", "↑", &[0x52], 1),
+        ("↓", "뒤 입력", "↓", &[0x51], 1),
     ],
 ];
 
@@ -350,18 +358,18 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
             </div>
         }
     };
-    // 키 이름 위, 뜻 아래 두 줄. 읽어 줄 이름은 「뜻 (키)」.
+    // 그림·뜻 위, 키 이름 아래 두 줄. 읽어 줄 이름은 「뜻 (키)」.
     let ai = move || {
         let rows = AI_KEYS
             .iter()
             .map(|row| {
                 let keys = row
                     .iter()
-                    .map(|&(name, what, keys, times)| {
+                    .map(|&(icon, what, name, keys, times)| {
                         view! {
                             <button class="vk mod ai" aria-label=format!("{what} ({name})")
                                 on:pointerdown=move |e: PointerEvent| { e.prevent_default(); on.run(Act::Chord(keys, times)); }>
-                                <span>{name}</span><small>{what}</small>
+                                <span><b aria-hidden="true">{icon}</b>" "{what}</span><small>{name}</small>
                             </button>
                         }
                     })

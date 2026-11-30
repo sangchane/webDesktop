@@ -228,27 +228,30 @@ impl Injector {
         }
     }
 
+    /// 놓기가 막히면(관리자 창·보안 데스크톱) 장부에 남겨 다음 부름(Drop·다음 끊김)이 다시 놓는다.
     pub fn release_all(&mut self) {
         let mut v: Vec<INPUT> = self
             .keys
-            .drain()
-            .filter_map(key)
+            .iter()
+            .filter_map(|&h| key(h))
             .map(|k| key_input(k, false))
             .collect();
         v.extend(
             self.buttons
-                .drain(..)
-                .map(|b| mouse(0, 0, 0, button_flag(b, false))),
+                .iter()
+                .map(|&b| mouse(0, 0, 0, button_flag(b, false))),
         );
-        send(&v);
-        release_stuck_mods();
+        if send(&v) {
+            self.keys.clear();
+            self.buttons.clear();
+        }
     }
 }
 
 /// HID 수정키(0xE0~0xE7) 차례의 Windows 가상 키 — 왼 Ctrl·Shift·Alt·Win, 오른 Ctrl·Shift·Alt·Win.
 const MOD_VK: [i32; 8] = [0xA2, 0xA0, 0xA4, 0x5B, 0xA3, 0xA1, 0xA5, 0x5C];
 
-/// Windows 가 눌렸다고 보는 수정키를 놓는다. 세션 시작·끝에 부른다.
+/// Windows 가 눌렸다고 보는 수정키를 놓는다. 세션 시작에만 부른다 — 끝날 때 부르면 PC 앞 사람이 누르고 있는 키까지 놓는다(Codex 리뷰 2026-11-30).
 /// 놓기가 장부 밖에서 사라진 때(관리자 창으로 가 막힌 놓기, 앞 에이전트가 죽음)도 다음 세션에 Ctrl 이 눌린 채 남지 않게.
 pub fn release_stuck_mods() {
     let held: Vec<u16> = (0xE0..=0xE7u16)
@@ -297,7 +300,7 @@ mod tests {
         let ctrl = || unsafe { GetAsyncKeyState(0xA2) } as u16 & 0x8000 != 0;
         assert!(send(&[key_input(key(0xE0).unwrap(), true)]));
         assert!(ctrl(), "Ctrl 누르기가 Windows 에 안 감");
-        Injector::default().release_all();
+        release_stuck_mods();
         assert!(!ctrl(), "Ctrl 이 눌린 채 남음");
     }
 

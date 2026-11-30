@@ -368,13 +368,21 @@ fn new_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// 127.0.0.1 입구. 포트를 못 열면(에이전트 둘) 이 기능만 끈다.
+/// 포트를 못 열었을 때 다시 해 보는 간격(초).
+const ASK_REBIND_SEC: u64 = 5;
+
+/// 127.0.0.1 입구. 포트를 못 열면(앞 에이전트가 아직 잡고 있음) 열릴 때까지 다시 해 본다 — 앞 것이 Replaced 로 끝나면 이어받는다.
 pub async fn serve(port: u16, tx: mpsc::UnboundedSender<Ev>) {
-    let l = match TcpListener::bind(("127.0.0.1", port)).await {
-        Ok(l) => l,
-        Err(e) => {
-            warn!(event = "ask.listen_failed", port, why = %e);
-            return;
+    let mut warned = false;
+    let l = loop {
+        match TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(l) => break l,
+            Err(e) => {
+                if !std::mem::replace(&mut warned, true) {
+                    warn!(event = "ask.listen_failed", port, why = %e);
+                }
+                tokio::time::sleep(Duration::from_secs(ASK_REBIND_SEC)).await;
+            }
         }
     };
     info!(event = "ask.listening", port);
