@@ -6,10 +6,58 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-/// 잠긴 화면·UAC 바탕 화면이 없다 — 늘 지금 화면(Windows `desktop::follow_input` 과 같은 이름).
+/// Windows `desktop::follow_input` 자리 — 맥은 바탕 화면을 옮길 일은 없고, 세션 동안 화면을 깨워 둔다.
+/// 화면이 꺼지면 켜진 모니터가 0개라 캡처가 안 열리고, 잠금 화면은 화면 유지 요청을 무시하고 곧 끈다(2026-12-01 실측).
 pub mod desktop {
+    use objc2_core_foundation::CFString;
+    use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID};
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+
+    /// 사용자 활동을 이 간격마다 알린다 — 잠금 화면이 화면을 끄는 시간보다 짧게.
+    const WAKE_EVERY: Duration = Duration::from_secs(5);
+
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IOPMAssertionDeclareUserActivity(name: &CFString, kind: u32, id: *mut u32) -> i32;
+        fn IOPMAssertionRelease(id: u32) -> i32;
+    }
+
+    /// 세션 실이 끝나면(실 지역 값 해제) 활동 알림을 거둔다 — 맥이 평소대로 잠잔다.
+    struct Activity(Cell<u32>, Cell<Option<Instant>>);
+    impl Drop for Activity {
+        fn drop(&mut self) {
+            if self.0.get() != 0 {
+                // SAFETY: 이 실이 받은 알림 번호.
+                unsafe { IOPMAssertionRelease(self.0.get()) };
+            }
+        }
+    }
+    thread_local! {
+        static ACTIVITY: Activity = const { Activity(Cell::new(0), Cell::new(None)) };
+    }
+
+    /// 화면이 꺼져 있었으면 깨우고 Some — helper 가 캡처를 바로 다시 연다.
     pub fn follow_input() -> std::io::Result<Option<String>> {
-        Ok(None)
+        ACTIVITY.with(|a| {
+            let now = Instant::now();
+            if a.1.get().is_some_and(|t| now - t < WAKE_EVERY) {
+                return Ok(None);
+            }
+            a.1.set(Some(now));
+            let asleep = CGDisplayIsAsleep(CGMainDisplayID());
+            let mut id = a.0.get();
+            let name = CFString::from_static_str("WebDesktop remote session");
+            // SAFETY: name 은 호출 동안 살아 있고 id 는 지역 변수. kIOPMUserActiveLocal = 0.
+            let r = unsafe { IOPMAssertionDeclareUserActivity(&name, 0, &mut id) };
+            if r != 0 {
+                return Err(std::io::Error::other(format!(
+                    "사용자 활동 알림 실패 {r:#x}"
+                )));
+            }
+            a.0.set(id);
+            Ok(asleep.then(|| "display-wake".to_owned()))
+        })
     }
 }
 

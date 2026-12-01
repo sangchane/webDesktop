@@ -42,4 +42,6 @@
 - 확인: 맥에서 fmt·clippy(native·wasm)·test·deny 통과. `node --test tools/agent.test.mjs` 6/6 — 실제 맥 화면 1470×956 이 H.264 로 뷰어에 옴. 실제 커서 이동·Ctrl 놓기 시험 통과.
 - 버린 것: screencapturekit-rs — Swift 다리 빌드가 명령줄 도구(SDK 14.4)에서 실패.
 - 맥에서 시험 준비: `npm i`, `npx playwright install chromium`, `brew install trunk` 후 `crates/web` 에서 `trunk build --release`(로컬 허브가 `crates/web/dist` 를 요구).
-- 남은 일: ① Windows PC 에서 `scripts/verify.ps1` 로 cfg 변경 회귀 확인(맥에서 Windows 교차 빌드 불가 — openh264 C 빌드). ② 맥 설치 파일 배포 — 브라우저로 받은 맨 실행 파일은 실행 권한이 빠진다 → zip 또는 .pkg, 서명·공증, 웹앱 「기기 추가」에 Mac 단추(지금 문구 「Mac 설치 파일은 아직 없습니다」). ③ VideoToolbox 하드웨어 인코딩. ④ 로그인 창·잠긴 맥(LaunchDaemon, 키를 키체인으로). ⑤ 실기기 MAC_OS_PROMPTS 세기(목표 1).
+- 2026-12-01 잠긴 맥: 폰 접속이 안 열린 원인은 화면 잠자기(켜진 모니터 0개 → 캡처 「기본 모니터를 찾지 못함」). 잠금 화면은 화면 유지 요청(PreventUserIdleDisplaySleep)을 무시하고 곧 화면을 끈다. 고침: `desktop::follow_input`(맥)이 세션 동안 5초마다 `IOPMAssertionDeclareUserActivity` 로 화면을 깨운다. 실측: 잠기고 꺼진 맥에서 배포판 agent.test 6/6, 잠금 화면 1470×956 전송. 잠금 화면은 사용자 세션의 ScreenCaptureKit 으로 찍히고(약 27장/초로 계속 바뀜), CGEvent 글자가 암호 칸에 들어가고 지워진다 — 관리자 서비스는 재부팅 뒤 로그인 창에만 필요.
+- 주의: debug 빌드는 잠금 화면처럼 계속 바뀌는 화면에서 색 변환이 느려 세션이 멈춘다 — 잠긴 상태 확인은 `AGENT_PROFILE=release`.
+- 남은 일: ① Windows PC 에서 `scripts/verify.ps1` 로 cfg 변경 회귀 확인(맥에서 Windows 교차 빌드 불가 — openh264 C 빌드). ② 맥 설치 파일 배포 — 브라우저로 받은 맨 실행 파일은 실행 권한이 빠진다 → zip 또는 .pkg, 서명·공증, 웹앱 「기기 추가」에 Mac 단추(지금 문구 「Mac 설치 파일은 아직 없습니다」). ③ VideoToolbox 하드웨어 인코딩. ④ 재부팅 뒤 로그인 창(LaunchDaemon, 키를 키체인으로). ⑤ 실기기 MAC_OS_PROMPTS 세기(목표 1).

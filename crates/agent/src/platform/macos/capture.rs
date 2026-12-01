@@ -248,3 +248,28 @@ impl Drop for Capturer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 실제 화면을 연다 — 화면 기록 권한과 켜진 모니터가 필요해 기본은 건너뛴다(`cargo test -- --ignored`).
+    #[test]
+    #[ignore]
+    fn opens_and_gets_a_frame() {
+        let t = std::time::Instant::now();
+        let mut c = Capturer::new().expect("캡처 열기");
+        eprintln!("열기 {:?}", t.elapsed());
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        let mut n = 0;
+        while std::time::Instant::now() < end {
+            if let Some(f) = c.next().expect("캡처") {
+                n += 1;
+                assert!(f.width > 0 && f.bgra.len() == f.width * f.height * 4);
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        eprintln!("5초 동안 새 장 {n}개");
+        assert!(n > 0, "새 장 없음");
+    }
+}
