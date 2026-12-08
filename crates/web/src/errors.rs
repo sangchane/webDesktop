@@ -29,6 +29,9 @@ pub fn text(f: Fail) -> &'static str {
     }
 }
 
+/// 연결은 됐는데 첫 화면이 오지 않음(session.rs SESSION_DEAD_SEC).
+pub const NO_FRAME: &str = "기기 화면을 받지 못했습니다. 기기가 잠자기 중이거나 덮개가 닫혔는지, 화면 기록 권한이 있는지 보세요";
+
 /// 상대가 끝낸 세션의 이유 → 목록 위 알림. 내가 닫은 것은 알리지 않는다.
 pub fn ended(r: EndReason) -> Option<&'static str> {
     use EndReason::*;

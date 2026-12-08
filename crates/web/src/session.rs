@@ -19,6 +19,8 @@ use web_sys::{
 
 /// 계측을 허브에 다시 보내는 주기(06 — 1분 동안 모은 p50).
 const REPORT_EVERY_MS: i32 = 60_000;
+/// 03 상수 표 — 첫 화면을 기다리는 상한(에이전트 쪽 같은 이름과 같은 값).
+const SESSION_DEAD_SEC: i32 = 30;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Phase {
@@ -206,6 +208,18 @@ async fn try_open(
         )
         .unwrap_or(0);
     live.timer.set(id);
+
+    // 기기가 연결에는 답해도 화면을 못 읽으면(맥 잠자기·덮개 닫힘·화면 기록 권한) 영상이 오지 않는다 — 끝없이 「여는 중」에 두지 않는다.
+    let l = live.clone();
+    let wait = Closure::once_into_js(move || {
+        if l.first_frame_ms.get().is_none() {
+            end_if(&l.session_id, errors::NO_FRAME);
+        }
+    });
+    let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(
+        wait.unchecked_ref(),
+        SESSION_DEAD_SEC * 1000,
+    );
 
     let offer = JsFuture::from(pc.create_offer()).await.map_err(internal)?;
     let sdp = Reflect::get(&offer, &"sdp".into())
