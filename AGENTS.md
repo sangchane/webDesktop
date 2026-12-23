@@ -15,3 +15,4 @@
 - GitHub: origin = https://github.com/sangchane/webDesktop (공개 저장소, 사용자 2026-11-24 「여기에 푸시해」). 이 저장소만 `sangchane` 계정(로컬 git 설정 — Git Credential Manager), 다른 저장소는 gh 의 `kimsangchan`. 커밋하면 묻지 않고 `git push`. 비밀(.env·.dev.vars)은 올리지 않는다(.gitignore).
 - 배포는 묻지 않고 한다(사용자 2026-11-23 「배포는 니가 알아서해 묻지말고」). 순서: 커밋 → `crates/hub`·`crates/app` 에서 `npx wrangler deploy` → `node tools/check-access.mjs` → `ACCESS OK`. 실패하면 `npx wrangler rollback` 으로 직전 판. 배포한 판 ID 는 NEXT.md 에.
 - 상수(상한·기간·임계)는 `03-prd.md` 상수 표가 단일 출처. 코드는 이름으로 옮긴다.
+- 사용자가 쓰는 PC 를 시험하려고 조작하지 않는다(소리·창·앱·붙여넣기·잠그기). 소리는 켜지 않는다(사용자 2026-12-23 「뭘 이렇게 제어를 막 하는거야 사운드는 켜지마라」).
