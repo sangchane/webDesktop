@@ -3,6 +3,7 @@
 //! 등록 코드를 한 번 입력하면 그 뒤로는 저장한 키로 허브에 붙어 있다.
 mod ask;
 mod helper;
+mod panel;
 mod platform;
 mod resident;
 

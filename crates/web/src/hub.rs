@@ -86,6 +86,7 @@ async fn connect(on_msg: OnMsg, on_state: OnState) {
         let hello = WsMsg::ViewerHello {
             viewer_id: api::viewer_id(),
             proto: PROTO_MAJOR,
+            now: js_sys::Date::now() as i64,
         };
         if let Ok(s) = serde_json::to_string(&hello) {
             let _ = hello_ws.send_with_str(&s);

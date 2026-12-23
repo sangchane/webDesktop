@@ -5,10 +5,14 @@ mod errors;
 mod hangul;
 mod hub;
 mod input;
+mod keys;
 mod list;
 mod measure;
+mod panel;
 mod remote;
 mod session;
+mod shot;
+mod ui;
 mod vkbd;
 mod zoom;
 
@@ -49,12 +53,16 @@ pub struct AppState {
     pub screen: RwSignal<Screen>,
     pub devices: RwSignal<Vec<Device>>,
     pub load: RwSignal<Load>,
-    /// 목록 위 한 줄 알림.
-    pub notice: RwSignal<Option<String>>,
     /// 허브 WebSocket — None = 아직, Err = 끊김.
     pub hub: RwSignal<Option<Result<(), Fail>>>,
     /// FR-023 기다리는 Claude Code 권한 요청.
     pub asks: RwSignal<Vec<ask::Ask>>,
+    /// 첫 화면에서 고른 기기 — None 이면 `list::pick` 이 정한다.
+    pub sel: RwSignal<Option<String>>,
+    /// FR-024 누른 패널 단추와 결과.
+    pub presses: RwSignal<Vec<panel::Press>>,
+    pub clip: RwSignal<Option<panel::Clip>>,
+    pub toast: RwSignal<Option<ui::Toast>>,
 }
 
 fn main() {
@@ -74,14 +82,17 @@ fn refresh(st: AppState) {
                     let old = st.devices.get_untracked();
                     v.iter()
                         .find(|d| !old.iter().any(|o| o.id == d.id))
-                        .map(|d| d.name.clone())
+                        .cloned()
                 });
+                shot::prune(&v);
                 st.devices.set(v);
                 st.load.set(Load::Ready);
-                if let Some(Some(name)) = added {
-                    st.notice.set(Some(format!("「{name}」를 추가했습니다")));
+                if let Some(Some(d)) = added {
+                    list::select(st, d.id);
+                    ui::toast(st.toast, false, format!("{}: 추가했습니다", d.name));
                     st.screen.set(Screen::List);
                 }
+                list::pin(st);
             }
             Err(f) => st.load.set(Load::Failed(f)),
         }
@@ -92,7 +103,7 @@ fn refresh(st: AppState) {
 }
 
 fn on_msg(st: AppState, m: WsMsg) {
-    if ask::on_hub(st, &m) {
+    if ask::on_hub(st, &m) || panel::on_hub(st, &m) {
         return;
     }
     match m {
@@ -117,6 +128,7 @@ fn on_msg(st: AppState, m: WsMsg) {
                     d.last_seen_at = last_seen_at.clone();
                 }
             });
+            list::pin(st);
         }
         other => session::on_hub(other),
     }
@@ -128,9 +140,12 @@ fn App() -> impl IntoView {
         screen: RwSignal::new(Screen::List),
         devices: RwSignal::new(vec![]),
         load: RwSignal::new(Load::Loading),
-        notice: RwSignal::new(None),
         hub: RwSignal::new(None),
         asks: RwSignal::new(vec![]),
+        sel: RwSignal::new(list::saved()),
+        presses: RwSignal::new(vec![]),
+        clip: RwSignal::new(None),
+        toast: RwSignal::new(None),
     };
     provide_context(st);
     session::close_on_pagehide();
@@ -164,5 +179,12 @@ fn App() -> impl IntoView {
         Screen::Add => view! { <list::Add/> }.into_any(),
         Screen::Remote { device, t0 } => view! { <remote::Remote device t0/> }.into_any(),
     };
-    view! { {screen} <ask::Asks/> }
+    view! {
+        {screen}
+        <ask::Asks/>
+        <panel::ClipBox/>
+        <div class="toast-at" role="status">
+            {move || st.toast.get().map(|t| view! { <p class="toast" class:bad=t.bad>{t.text}</p> })}
+        </div>
+    }
 }

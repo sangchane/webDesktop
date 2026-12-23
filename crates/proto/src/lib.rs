@@ -42,6 +42,11 @@ pub const ASK_LABEL_MAX: usize = 128;
 /// 훅이 127.0.0.1 로 보내는 본문 상한(Write 는 파일 전체가 온다 — 허브로는 잘린 detail 만 간다).
 pub const ASK_BODY_MAX: usize = 1024 * 1024;
 
+/// 03 상수 표 — 패널(FR-024, DL-25). 글 상한은 모든 글자가 `\u0001` 꼴로 늘어도 WS_MSG_MAX_BYTES 안이 되게.
+pub const PANEL_TEXT_MAX: usize = 10_000;
+pub const PANEL_WAIT_SEC: u32 = 6;
+pub const PANEL_PENDING_MAX: usize = 8;
+
 /// E-05 서명 대상 = nonce 글자 바이트 ‖ device_id 글자 바이트. 허브·에이전트가 같은 함수를 쓴다.
 pub fn auth_message(nonce: &str, device_id: &str) -> Vec<u8> {
     [nonce.as_bytes(), device_id.as_bytes()].concat()
@@ -349,7 +354,13 @@ pub struct SessionResp {
 pub enum WsMsg {
     /// E-05 1) 허브→에이전트.
     #[serde(rename = "hello")]
-    Hello { nonce: String, proto: u32 },
+    Hello {
+        nonce: String,
+        proto: u32,
+        /// 허브 시각(ms) — 에이전트가 `panel.do` 의 나이를 허브 시계로 재게.
+        #[serde(default)]
+        now: i64,
+    },
     /// E-05 2) 에이전트→허브. sig = ed25519(nonce‖device_id), base64.
     #[serde(rename = "auth")]
     Auth {
@@ -359,7 +370,13 @@ pub enum WsMsg {
     },
     /// E-06 뷰어→허브 첫 메시지.
     #[serde(rename = "viewer.hello")]
-    ViewerHello { viewer_id: String, proto: u32 },
+    ViewerHello {
+        viewer_id: String,
+        proto: u32,
+        /// 뷰어 시각(ms) — 허브가 `panel.do` 의 나이를 잴 때 시계 차이를 뺀다.
+        #[serde(default)]
+        now: i64,
+    },
     /// M-01 허브→뷰어.
     #[serde(rename = "device.status")]
     DeviceStatus {
@@ -430,6 +447,26 @@ pub enum WsMsg {
     /// FR-023 허브→에이전트: 새 뷰어가 붙었다 — 기다리는 요청을 다시 보내라.
     #[serde(rename = "ask.sync")]
     AskSync {},
+    /// FR-024 뷰어→허브→에이전트: 패널 단추 하나. 허브가 viewer_id 를 그 연결의 값으로 덮는다. text 는 Paste 만.
+    #[serde(rename = "panel.do")]
+    PanelDo {
+        req_id: String,
+        device_id: String,
+        viewer_id: String,
+        action: PanelAction,
+        text: Option<String>,
+        /// 누른 시각(ms, 보내는 쪽 시계 — 허브가 자기 시계로 바꿔 넘긴다). PANEL_WAIT_SEC 보다 늦으면 버린다.
+        at: i64,
+    },
+    /// FR-024 결과 에이전트→허브→누른 뷰어 하나. error 가 없으면 됨. text 는 Copy 만.
+    #[serde(rename = "panel.done")]
+    PanelDone {
+        req_id: String,
+        device_id: String,
+        viewer_id: String,
+        error: Option<PanelError>,
+        text: Option<String>,
+    },
     /// WebSocket 오류 `{t:"error", type, detail}` (05 「규약」).
     #[serde(rename = "error")]
     Error {
@@ -437,6 +474,60 @@ pub enum WsMsg {
         kind: ErrorType,
         detail: Option<String>,
     },
+}
+
+/// FR-024 패널 동작 — 닫힌 목록. 폰은 이름만 보내고 무엇을 할지는 에이전트가 정한다(명령·경로를 받지 않는다).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelAction {
+    /// Windows 시작 / 맥 Spotlight.
+    Start,
+    /// Windows 바탕 화면 / 맥 Mission Control.
+    Overview,
+    /// 직전 창·앱으로.
+    Switch,
+    /// 화면 전체를 그림 파일로.
+    Capture,
+    Terminal,
+    Vscode,
+    Browser,
+    /// 탐색기 / Finder.
+    Files,
+    PrevTrack,
+    PlayPause,
+    NextTrack,
+    VolDown,
+    Mute,
+    VolUp,
+    /// 폰의 글을 클립보드에 넣고 붙여넣기 키를 누른다.
+    Paste,
+    /// 클립보드 글을 폰으로.
+    Copy,
+    Lock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelError {
+    /// 기기가 허브에 안 붙어 있음 — 허브가 답한다.
+    Offline,
+    /// 화면이 잠김.
+    Locked,
+    /// 맥 손쉬운 사용 권한 없음.
+    NoPermission,
+    /// 앱이 설치돼 있지 않음.
+    NotInstalled,
+    /// 클립보드에 글이 없음.
+    Empty,
+    /// 클립보드 글이 PANEL_TEXT_MAX 를 넘음.
+    TooLong,
+    /// 앞 동작이 PANEL_PENDING_MAX 개 밀려 있음.
+    Busy,
+    Failed,
+}
+
+fn panel_text_ok(t: &str) -> bool {
+    !t.is_empty() && t.chars().count() <= PANEL_TEXT_MAX
 }
 
 /// 재연결 기록 배열 상한 — 한 세션에 이보다 많으면 꼴이 틀린 것으로 본다.
@@ -487,6 +578,36 @@ impl Validate for WsMsg {
                 ask_id, device_id, ..
             }
             | AskDone { ask_id, device_id } => check(id_ok(ask_id) && id_ok(device_id)),
+            PanelDo {
+                req_id,
+                device_id,
+                viewer_id,
+                action,
+                text,
+                ..
+            } => check(
+                id_ok(req_id)
+                    && id_ok(device_id)
+                    && id_ok(viewer_id)
+                    && match text {
+                        Some(t) => *action == PanelAction::Paste && panel_text_ok(t),
+                        None => *action != PanelAction::Paste,
+                    },
+            ),
+            PanelDone {
+                req_id,
+                device_id,
+                viewer_id,
+                error,
+                text,
+            } => check(
+                id_ok(req_id)
+                    && id_ok(device_id)
+                    && id_ok(viewer_id)
+                    && text
+                        .as_deref()
+                        .is_none_or(|t| error.is_none() && panel_text_ok(t)),
+            ),
             AskSync {} | Error { .. } => Ok(()),
         }
     }
@@ -584,7 +705,10 @@ mod tests {
     #[test]
     fn ws_tags_match_contract() {
         let cases = [
-            (json!({"t":"hello","nonce":"abc","proto":1}), "hello"),
+            (
+                json!({"t":"hello","nonce":"abc","proto":1,"now":5}),
+                "hello",
+            ),
             (
                 json!({"t":"signal.candidate","session_id":"s1","candidate":"candidate:1 1 udp 1 1.2.3.4 5 typ host"}),
                 "signal.candidate",
@@ -631,6 +755,43 @@ mod tests {
         for v in bad {
             assert!(parse::<WsMsg>(&v.to_string()).is_err(), "{v}");
         }
+    }
+
+    #[test]
+    fn panel_messages_round_trip_and_check() {
+        let cases = [
+            json!({"t":"panel.do","req_id":"r1","at":5,"device_id":"d1","viewer_id":"v1","action":"play_pause","text":null}),
+            json!({"t":"panel.do","req_id":"r1","at":5,"device_id":"d1","viewer_id":"v1","action":"paste","text":"가\nb"}),
+            json!({"t":"panel.done","req_id":"r1","device_id":"d1","viewer_id":"v1","error":null,"text":"가"}),
+            json!({"t":"panel.done","req_id":"r1","device_id":"d1","viewer_id":"v1","error":"not_installed","text":null}),
+        ];
+        for v in cases {
+            let m: WsMsg = parse(&v.to_string()).unwrap_or_else(|e| panic!("{v}: {e:?}"));
+            assert_eq!(serde_json::to_value(&m).unwrap(), v);
+        }
+        let bad = [
+            // 목록에 없는 동작 — 명령은 받지 않는다.
+            json!({"t":"panel.do","req_id":"r1","device_id":"d1","viewer_id":"v1","action":"lock","text":null}),
+            json!({"t":"panel.do","req_id":"r1","at":5,"device_id":"d1","viewer_id":"v1","action":"cmd.exe","text":null}),
+            json!({"t":"panel.do","req_id":"r 1","at":5,"device_id":"d1","viewer_id":"v1","action":"lock","text":null}),
+            json!({"t":"panel.do","req_id":"r1","at":5,"device_id":"d1","viewer_id":"v1","action":"lock","text":"x"}),
+            json!({"t":"panel.do","req_id":"r1","at":5,"device_id":"d1","viewer_id":"v1","action":"paste","text":null}),
+            json!({"t":"panel.do","req_id":"r1","at":5,"device_id":"d1","viewer_id":"v1","action":"paste","text":""}),
+            json!({"t":"panel.do","req_id":"r1","at":5,"device_id":"d1","viewer_id":"v1","action":"paste","text":"x".repeat(PANEL_TEXT_MAX + 1)}),
+            json!({"t":"panel.done","req_id":"r1","device_id":"d1","viewer_id":"v1","error":"failed","text":"x"}),
+        ];
+        for v in bad {
+            assert!(parse::<WsMsg>(&v.to_string()).is_err(), "{v}");
+        }
+        // 가장 크게 늘어나는 글도 한 메시지에 든다.
+        let worst = WsMsg::PanelDone {
+            req_id: "r".repeat(ID_MAX),
+            device_id: "d".repeat(ID_MAX),
+            viewer_id: "v".repeat(ID_MAX),
+            error: None,
+            text: Some("\u{1}".repeat(PANEL_TEXT_MAX)),
+        };
+        assert!(parse::<WsMsg>(&serde_json::to_string(&worst).unwrap()).is_ok());
     }
 
     #[test]

@@ -177,7 +177,7 @@ const openSession = (viewer_id, device_id = dev.id) =>
 const S = {};
 
 /** 입장권을 받아 뷰어 WS 를 열고 viewer.hello 까지. */
-async function viewer(viewer_id, hello = { t: 'viewer.hello', viewer_id, proto: 1 }) {
+async function viewer(viewer_id, hello = { t: 'viewer.hello', viewer_id, proto: 1, now: Date.now() }) {
   const t = (await ticket(viewer_id)).body;
   const v = open(`${t.hub_ws_url}?ticket=${t.ticket}`, { 'x-test-ip': IP });
   await v.opened;
@@ -331,6 +331,34 @@ test('계측·종료: 뷰어 session.end 는 에이전트로, 허브만 쓰는 �
   assert.deepEqual(after.body.items.map((i) => i.session_id), log.body.items.slice(1).map((i) => i.session_id));
   assert.equal((await api('/api/access-log?before=x')).body.type, 'bad_request');
   assert.equal((await api('/api/access-log', { token: null })).status, 401);
+});
+
+// FR-024 — 세션 없는 뷰어도 누를 수 있고, 결과(복사한 글)는 누른 뷰어에게만 간다.
+test('패널: viewer_id 는 허브가 덮고 결과는 누른 뷰어에게만, 꼴이 틀리면 bad_request, 꺼진 기기는 offline', async () => {
+  const c = await viewer('viewer-c');
+  const press = (over = {}) => ({ t: 'panel.do', req_id: 'r1', device_id: dev.id, viewer_id: 'viewer-b', action: 'copy', text: null, at: Date.now(), ...over });
+  send(c, press());
+  const got = await until(S.agent, (m) => m.t === 'panel.do');
+  assert.ok(Math.abs(got.at - Date.now()) < 3000, '누른 시각은 허브 시계로');
+  assert.deepEqual(got, press({ viewer_id: 'viewer-c', at: got.at }));
+  send(c, press({ req_id: 'late', at: Date.now() - 7000 }));
+  assert.ok(await quiet(S.agent, (m) => m.t === 'panel.do'), '6초 넘게 늦은 단추는 버린다');
+  const done = { t: 'panel.done', req_id: 'r1', device_id: dev.id, viewer_id: 'viewer-c', error: null, text: '가\nb' };
+  send(S.agent, { ...done, device_id: 'other-device' }); // 기기 id 도 인증된 값으로 덮는다
+  assert.deepEqual(await until(c, (m) => m.t === 'panel.done'), done);
+  assert.ok(await quiet(S.b, (m) => m.t === 'panel.done'), '다른 뷰어는 받지 않음');
+
+  send(c, press({ action: 'paste', text: '붙일 글' }));
+  assert.equal((await until(S.agent, (m) => m.t === 'panel.do')).text, '붙일 글');
+  for (const bad of [{ action: 'cmd.exe' }, { action: 'lock', text: 'x' }, { action: 'paste' }]) {
+    send(c, press(bad));
+    assert.equal((await until(c, (m) => m.t === 'error')).type, 'bad_request');
+  }
+  assert.ok(await quiet(S.agent, (m) => m.t === 'panel.do'), '꼴이 틀린 것은 에이전트로 가지 않음');
+
+  send(c, press({ req_id: 'r2', device_id: 'no-such-device', action: 'lock' }));
+  assert.deepEqual(await until(c, (m) => m.t === 'panel.done'), { t: 'panel.done', req_id: 'r2', device_id: 'no-such-device', viewer_id: 'viewer-c', error: 'offline', text: null });
+  c.ws.close();
 });
 
 test('에이전트 session.end·TURN 실패·에이전트 끊김', async () => {

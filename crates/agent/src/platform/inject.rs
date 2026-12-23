@@ -150,6 +150,26 @@ fn key_input(k: Key, down: bool) -> INPUT {
     }
 }
 
+/// 키 조합 한 번(FR-024) — 차례로 누르고 거꾸로 놓는다. 일부만 들어갔으면 하나씩 다시 놓는다(수정키가 눌린 채 남지 않게).
+pub fn chord(keys: &[Key]) -> bool {
+    let v: Vec<INPUT> = chord_steps(keys)
+        .into_iter()
+        .map(|(k, down)| key_input(k, down))
+        .collect();
+    let ok = send(&v);
+    if !ok {
+        for i in &v[keys.len()..] {
+            send(std::slice::from_ref(i));
+        }
+    }
+    ok
+}
+
+fn chord_steps(keys: &[Key]) -> Vec<(Key, bool)> {
+    let down = keys.iter().map(|&k| (k, true));
+    down.chain(keys.iter().rev().map(|&k| (k, false))).collect()
+}
+
 fn button_flag(b: MouseButton, down: bool) -> u32 {
     match (b, down) {
         (MouseButton::Left, true) => MOUSEEVENTF_LEFTDOWN,
@@ -283,6 +303,15 @@ impl Drop for Injector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chord_releases_in_reverse() {
+        let (a, b) = (Key::Vk(1), Key::Vk(2));
+        assert_eq!(
+            chord_steps(&[a, b]),
+            [(a, true), (b, true), (b, false), (a, false)]
+        );
+    }
 
     #[test]
     fn coordinates_and_wheel() {

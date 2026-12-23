@@ -101,7 +101,7 @@ test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, �
   const tk = (await api('/api/ws-ticket', { method: 'POST', body: { viewer_id } })).body;
   const v = open(`${tk.hub_ws_url}?ticket=${tk.ticket}`);
   await v.opened;
-  v.ws.send(JSON.stringify({ t: 'viewer.hello', viewer_id, proto: 1 }));
+  v.ws.send(JSON.stringify({ t: 'viewer.hello', viewer_id, proto: 1, now: Date.now() }));
   const s = (await api('/api/sessions', { method: 'POST', body: { device_id: dev.id, viewer_id } })).body;
   assert.ok(s.session_id, JSON.stringify(s));
 
@@ -219,7 +219,7 @@ async function viewer(viewer_id) {
   const tk = (await api('/api/ws-ticket', { method: 'POST', body: { viewer_id } })).body;
   const v = open(`${tk.hub_ws_url}?ticket=${tk.ticket}`);
   await v.opened;
-  v.ws.send(JSON.stringify({ t: 'viewer.hello', viewer_id, proto: 1 }));
+  v.ws.send(JSON.stringify({ t: 'viewer.hello', viewer_id, proto: 1, now: Date.now() }));
   return v;
 }
 
@@ -254,6 +254,25 @@ test('권한 요청: 뷰어 없으면 바로 결정 없음, 카드 허용·거�
   assert.deepEqual(JSON.parse((await p2).body), decision('deny', { message: '폰에서 거부했습니다' }));
   v1.ws.close();
   v2.ws.close();
+});
+
+// FR-024 — 이 PC 를 바꾸지 않는 동작(클립보드 읽기)만 실제로 돌린다. 글 내용은 찍지 않는다.
+test('패널: 화면을 열지 않은 뷰어의 복사가 실제 에이전트에서 답으로 돌아옴', async () => {
+  await waitFor('켜짐', online);
+  const dev = (await api('/api/devices')).body[0];
+  const v = await viewer('viewer-panel');
+  v.ws.send(JSON.stringify({ t: 'panel.do', req_id: 'p1', device_id: dev.id, viewer_id: 'viewer-panel', action: 'copy', text: null, at: Date.now() }));
+  const r = await until(v, (m) => m.t === 'panel.done');
+  assert.equal(r.req_id, 'p1');
+  if (r.error === null) assert.ok(r.text.length > 0 && !r.text.includes('\r\n'));
+  else assert.ok(['empty', 'locked', 'too_long'].includes(r.error), r.error);
+  console.log(`패널 복사: ${r.error ?? `글 ${r.text.length}자`}`);
+  const logs = readdirSync(join(HOME, 'logs')).map((f) => readFileSync(join(HOME, 'logs', f), 'utf8')).join('');
+  // 로그에는 동작 이름만 — 줄의 필드가 정해진 것뿐인지 본다.
+  const lines = logs.split('\n').filter((l) => l.includes('"panel.')).map((l) => JSON.parse(l).fields);
+  assert.ok(lines.length > 0);
+  for (const f of lines) assert.deepEqual(Object.keys(f).filter((k) => !['event', 'req_id', 'action', 'error'].includes(k)), []);
+  v.ws.close();
 });
 
 test('같은 기기로 두 번째 에이전트가 붙으면 앞 에이전트가 끝남', async () => {

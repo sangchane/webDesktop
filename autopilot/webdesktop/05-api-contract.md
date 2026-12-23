@@ -27,8 +27,8 @@
 | E-02 | GET `/api/devices` | — | `[{id,name,os,online,last_seen_at,perm,connectable,offline_long,vpn_addr,vpn_links:[{peer_id,path,rtt_ms}]}]` | `unauthorized` | Access |
 | E-03 | POST `/api/enroll-codes` | — | `{code, expires_at, install_links:{windows,macos}}` — 링크는 E-12 주소 + 1회 발급 토큰(INSTALL_LINK_TTL_MIN, 활성 코드와 같이 폐기). 이전 활성 코드·링크 폐기 | `rate_limited` | Access |
 | E-04 | POST `/agent/enroll` | `{code, pubkey(ed25519 b64), name, os, agent_version}` | `{device_id}` | `code_invalid`, `code_expired`, `rate_limited`, `too_large` | 코드 |
-| E-05 | GET `/agent/ws` (WebSocket) | 1) 허브→`{t:"hello", nonce, proto}` 2) 에이전트→`{t:"auth", device_id, sig=ed25519(nonce‖device_id), proto}` | 아래 WS 메시지 | `bad_signature`, `device_revoked`, `upgrade_required` | 기기 서명 |
-| E-06 | GET `wss://webdesktop-hub…/ws/viewer?ticket=` (WebSocket, 허브 Worker) | E-13 입장권 + 첫 메시지 `{t:"viewer.hello", viewer_id, proto}` | 아래 WS 메시지 | `unauthorized`(입장권 없음·만료·사용됨) | 입장권 |
+| E-05 | GET `/agent/ws` (WebSocket) | 1) 허브→`{t:"hello", nonce, proto, now(허브 시각 ms)}` 2) 에이전트→`{t:"auth", device_id, sig=ed25519(nonce‖device_id), proto}` | 아래 WS 메시지 | `bad_signature`, `device_revoked`, `upgrade_required` | 기기 서명 |
+| E-06 | GET `wss://webdesktop-hub…/ws/viewer?ticket=` (WebSocket, 허브 Worker) | E-13 입장권 + 첫 메시지 `{t:"viewer.hello", viewer_id, proto, now(뷰어 시각 ms)}` | 아래 WS 메시지 | `unauthorized`(입장권 없음·만료·사용됨) | 입장권 |
 | E-13 | POST `/api/ws-ticket` (app Worker) | `{viewer_id}` | `{ticket, hub_ws_url, expires_at}` — 1회용, WS_TICKET_TTL_SEC. `hub_ws_url` 은 `wss://…/ws/viewer`, 뷰어가 `?ticket=` 를 붙인다 | `unauthorized` | Access |
 | E-07 | POST `/api/sessions` | `{device_id, viewer_id}` | `{session_id, ice_servers:[stun, turn{urls,username,credential}]}` — 새 세션 201, 같은 뷰어의 열린 세션 200. TURN 자격 발급 실패는 500 `internal` | `device_offline`, `device_revoked`, `not_found` | Access |
 | E-08 | DELETE `/api/devices/{id}` | — | 204 | `not_found` | Access |
@@ -53,6 +53,8 @@ WebSocket 메시지 (`t` 필드로 구분, 전부 `proto` 정의)
 | M-11 | 에이전트→허브 / 허브→에이전트 | `turn.request` / `turn.creds` | purpose(vpn) / ice_servers, expires_at | 2단계 에이전트 TURN 자격 발급·갱신(만료 TURN_CRED_TTL_MIN 전에 재요청) — FR-018 |
 | M-13 | 에이전트→허브 | `agent.alive` | — | 오프라인 판정 대체(04 — 자동 응답 시각 API 가 없을 때만, OFFLINE_DETECT_SEC 절반마다) |
 | M-12 | 에이전트→허브 | `vpn.path` | peer_device_id, path(direct/relay), rtt_ms | `vpn_link` 저장 → E-02·M-01 로 목록 표시(FR-018) |
+| M-14 | 뷰어→허브→에이전트 | `panel.do` | req_id, device_id, viewer_id(허브가 연결 값으로 덮음), action(고정 17개), text(paste 만, PANEL_TEXT_MAX), at(누른 시각 ms — 허브가 자기 시계로 바꿔 넘김, PANEL_WAIT_SEC 넘으면 허브·에이전트가 버림) | 화면 없이 조작(FR-024). 기기가 없으면 허브가 `offline` 으로 답함 |
+| M-15 | 에이전트→허브→누른 뷰어 | `panel.done` | req_id, device_id, viewer_id, error(offline·locked·no_permission·not_installed·empty·too_long·busy·failed 또는 없음), text(copy 만) | 결과(FR-024). 글은 로그·저장소에 남기지 않음 |
 
 DataChannel 메시지 (뷰어↔도우미, JSON 글 `{t:…}` — DL-12, `proto` 정의)
 | ID | 채널 | 종류 | 필드 | 쓰임 |
@@ -213,5 +215,6 @@ erDiagram
 | FR-014 | D-06 |
 | FR-015 | M-06, M-10, E-09 |
 | FR-016 | E-08 |
+| FR-024 | M-14, M-15 |
 | FR-017 | M-07, E-10 |
 | FR-018 | M-08, M-11, M-12, E-02 `vpn_links` |

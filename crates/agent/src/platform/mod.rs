@@ -8,6 +8,8 @@ pub mod encode;
 #[cfg(windows)]
 pub mod inject;
 #[cfg(windows)]
+pub mod panel;
+#[cfg(windows)]
 pub mod service;
 #[cfg(windows)]
 mod windows;

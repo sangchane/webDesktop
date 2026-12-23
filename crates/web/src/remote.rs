@@ -1,12 +1,15 @@
 //! 원격 화면 — 영상·입력 변환 연결·확대·특수키 막대·가상 키보드(FR-006·007). 연결과 계측은 `session`.
 use crate::hangul::{self, Hangul};
 use crate::input::{self, Converter, Geo};
+use crate::keys::Keys;
+use crate::panel::Panel;
 use crate::session::{self, Phase, Ui};
+use crate::ui::{ic, icon, os_class, tile};
 use crate::vkbd::{Act, VKbd};
 use crate::zoom::Zoom;
-use crate::{AppState, Screen};
+use crate::{ask, errors, AppState, Screen};
 use leptos::{html, prelude::*};
-use proto::{Device, Input, MouseButton, NetPath};
+use proto::{Device, Input, MouseButton, NetPath, Os};
 use std::cell::RefCell;
 use web_sys::{FocusOptions, MouseEvent, TouchEvent, WheelEvent};
 
@@ -138,14 +141,64 @@ fn direct_default() -> bool {
     }
 }
 
-const BAR: [(&str, u16, bool); 6] = [
-    ("Esc", input::HID_ESC, false),
-    ("Tab", input::HID_TAB, false),
-    ("Ctrl", input::HID_CTRL, true),
-    ("Alt", input::HID_ALT, true),
-    ("Win", input::HID_WIN, true),
-    ("Del", input::HID_DELETE, false),
-];
+/// 손짓 안내를 본 적이 있나 — 처음 한 번만 보인다(「더 보기」에서 다시).
+const HINT_KEY: &str = "webdesktop.hint";
+/// 그림 아래 빈 곳이 이만큼 있어야 안내를 거기 둔다. 없으면(가로 화면) 그림 위에.
+const GUIDE_MIN_PX: f64 = 240.0;
+
+fn hint_default() -> bool {
+    let w = crate::api::window();
+    let seen = w
+        .local_storage()
+        .ok()
+        .flatten()
+        .and_then(|s| s.get_item(HINT_KEY).ok().flatten());
+    w.navigator().max_touch_points() > 0 && seen.is_none()
+}
+
+/// 아래에서 올라오는 판 — 한 번에 하나.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sheet {
+    Board,
+    Keys,
+    Panel,
+}
+
+/// (그림 글자, 이름, HID, 잡아 두는 키인가).
+type Mod = (&'static str, &'static str, u16, bool);
+
+/// 특수키 줄 — 이름은 그 기기 자판에 적힌 대로. 맥의 delete 는 앞 글자 지우기(Backspace 자리)다.
+fn mods(os: Os) -> [Mod; 6] {
+    match os {
+        Os::Windows => [
+            ("", "Esc", input::HID_ESC, false),
+            ("", "Tab", input::HID_TAB, false),
+            ("", "Ctrl", input::HID_CTRL, true),
+            ("", "Alt", input::HID_ALT, true),
+            ("", "Win", input::HID_WIN, true),
+            ("", "Del", input::HID_DELETE, false),
+        ],
+        Os::Macos => [
+            ("", "esc", input::HID_ESC, false),
+            ("", "tab", input::HID_TAB, false),
+            ("⌃", "control", input::HID_CTRL, true),
+            ("⌥", "option", input::HID_ALT, true),
+            ("⌘", "command", input::HID_WIN, true),
+            ("", "delete", input::HID_BACKSPACE, false),
+        ],
+    }
+}
+
+/// 여는 중·실패 화면의 단계 막대. `step` 은 session::Ui.
+fn steps(step: RwSignal<u8>) -> impl IntoView {
+    view! {
+        <ol class="steps">
+            {["찾음", "연결", "화면"].into_iter().enumerate().map(|(i, t)| view! {
+                <li class:on=move || (i as u8) < step.get()>{t}</li>
+            }).collect_view()}
+        </ol>
+    }
+}
 
 #[component]
 pub fn Remote(device: Device, t0: f64) -> impl IntoView {
@@ -153,7 +206,10 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
     let ui = Ui {
         phase: RwSignal::new(Phase::Connecting),
         path: RwSignal::new(None),
+        step: RwSignal::new(0),
     };
+    let os = device.os;
+    let sheet_ref = NodeRef::<html::Div>::new();
     let video = NodeRef::<html::Video>::new();
     let stage = NodeRef::<html::Div>::new();
     let kb = NodeRef::<html::Textarea>::new();
@@ -161,9 +217,11 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
     let latched = RwSignal::new(Vec::<u16>::new());
     let zoom = RwSignal::new(Zoom::default());
     let direct = RwSignal::new(direct_default());
-    let vk_open = RwSignal::new(false);
-    // 터치 기기에서 첫 터치 전까지 손짓 안내를 보인다.
-    let hint = RwSignal::new(crate::api::window().navigator().max_touch_points() > 0);
+    let sheet = RwSignal::new(None::<Sheet>);
+    // 터치 기기에서 처음 한 번, 첫 터치 전까지 손짓 안내를 보인다.
+    let hint = RwSignal::new(hint_default());
+    // 무대 안에서 그림이 끝나는 높이와 무대 높이(px) — 안내를 그 아래 빈 곳에 둔다.
+    let fit = RwSignal::new((0.0, 0.0));
     KBD.with(|k| {
         let mut conv = Converter::new();
         conv.direct = direct.get_untracked();
@@ -176,6 +234,8 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
     // iOS 자동 고침은 autocorrect 로만 꺼진다.
     kb.on_load(|k| {
         let _ = k.set_attribute("autocorrect", "off");
+        // 「다시 연결」은 같은 입력칸을 다시 쓴다 — 남은 글이 새 세션에 또 가지 않게.
+        k.set_value("");
     });
     let id = device.id.clone();
     video.on_load(move |v| {
@@ -202,19 +262,33 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
         let r = stage.get_untracked()?.get_bounding_client_rect();
         Some((r.left(), r.top(), r.width(), r.height()))
     };
-    // 무대 안 영상 자리(확대 반영). 무대가 줄었으면(키보드·화면 돌림) 확대를 다시 가둔다.
+    // 확대 셈에 쓰는 크기 — 보이는 높이는 판(자판·단축키·패널)이 덮은 만큼 뺀다. 그림은 무대 위쪽에 붙는다.
+    let view_size = move || {
+        let (_, top, w, h) = stage_box()?;
+        let v = video.get_untracked()?;
+        let (vw, vh) = (v.video_width() as f64, v.video_height() as f64);
+        let ch = if vw > 0.0 { h.min(w * vh / vw) } else { h };
+        let cover = sheet_ref
+            .get_untracked()
+            .map(|s| s.get_bounding_client_rect())
+            .filter(|s| s.height() > 0.0)
+            // 눕힌 폰은 판 아래 보조 키도 무대를 덮는다 — 판 위 끝부터 센다.
+            .map_or(0.0, |s| top + h - s.top());
+        Some((w, (h - cover).max(1.0), ch))
+    };
+    // 무대 안 영상 자리(확대 반영). 무대가 줄었으면(판 열림·화면 돌림) 확대를 다시 가둔다.
     let geo = move || {
-        let (_, _, w, h) = stage_box()?;
+        let size = view_size()?;
         let v = video.get_untracked()?;
         let mut z = zoom.get_untracked();
-        if z.clamp((w, h)) {
+        if z.clamp(size) {
             zoom.set(z);
         }
         Some(Geo {
             x0: z.tx,
             y0: z.ty,
-            ew: w * z.s,
-            eh: h * z.s,
+            ew: size.0 * z.s,
+            eh: size.2 * z.s,
             vw: v.video_width() as f64,
             vh: v.video_height() as f64,
         })
@@ -311,14 +385,19 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
             return;
         }
         let c = with(|k| k.conv.cursor);
-        if let (Some(p), Some((.., w, h))) = (geo().and_then(|g| g.stage(c)), stage_box()) {
-            zoom.update(|z| z.follow(p, (w, h)));
+        if let (Some(p), Some(size)) = (geo().and_then(|g| g.stage(c)), view_size()) {
+            zoom.update(|z| z.follow(p, size));
         }
         show_cursor();
     };
     let on_tstart = move |e: TouchEvent| {
         e.prevent_default();
-        hint.set(false);
+        if hint.get_untracked() {
+            hint.set(false);
+            if let Ok(Some(s)) = crate::api::window().local_storage() {
+                let _ = s.set_item(HINT_KEY, "1");
+            }
+        }
         let pts = points(e.target_touches());
         with(|k| k.conv.touch_start(&pts, e.time_stamp()));
         show_cursor();
@@ -330,8 +409,8 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
         let (out, pinch) = with(|k| k.conv.touch_move(&pts, &g, e.time_stamp()));
         let moved = out.iter().any(|i| matches!(i, Input::MouseMove { .. }));
         send(out);
-        if let (Some(p), Some((.., w, h))) = (pinch, stage_box()) {
-            zoom.update(|z| z.pinch(p.factor, p.center, p.pan, (w, h)));
+        if let (Some(p), Some(size)) = (pinch, view_size()) {
+            zoom.update(|z| z.pinch(p.factor, p.center, p.pan, size));
         }
         // 커서가 움직였을 때만 따라간다 — 집기로 다른 곳을 보는 것을 되돌리지 않게.
         if moved {
@@ -418,20 +497,24 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
         }));
         latched.set(with(|k| k.conv.latched().to_vec()));
     });
-    // 키보드가 열리고 닫히면 무대 크기가 바뀐다 — 그려진 뒤 확대를 가두고 커서를 따라간다.
+    // 판이 열리고 닫히거나 폰을 돌리면 보이는 크기가 바뀐다 — 그려진 뒤 확대를 가두고 커서를 따라간다.
     let refit = move || {
         request_animation_frame(move || {
-            if let Some((.., w, h)) = stage_box() {
-                zoom.update(|z| {
-                    z.clamp((w, h));
-                });
-            }
+            let (Some(size), Some((.., h))) = (view_size(), stage_box()) else {
+                return;
+            };
+            fit.set((size.2, h));
+            zoom.update(|z| {
+                z.clamp(size);
+            });
             follow();
         })
     };
-    let toggle_vk = move || {
-        let open = !vk_open.get_untracked();
-        vk_open.set(open);
+    let resized = window_event_listener(leptos::ev::resize, move |_| refit());
+    on_cleanup(move || resized.remove());
+    let toggle = move |s: Sheet| {
+        let open = sheet.get_untracked() != Some(s);
+        sheet.set(open.then_some(s));
         if open {
             // 시스템 자판을 닫는다.
             if let Some(k) = kb.get_untracked() {
@@ -449,9 +532,9 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
         show_cursor();
     };
 
-    let bar = BAR
-        .iter()
-        .map(|&(label, hid, is_mod)| {
+    let bar = mods(os)
+        .into_iter()
+        .map(|(mark, label, hid, is_mod)| {
             let act = move || {
                 send(with(|k| {
                     if is_mod {
@@ -473,7 +556,9 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
                     on:mousedown=move |e: MouseEvent| { e.prevent_default(); act(); }
                     on:touchstart=move |e: TouchEvent| { e.prevent_default(); act(); }
                 >
-                    {label}
+                    {(!mark.is_empty()).then(|| view! { <span class="mk" aria-hidden="true">{mark}</span> })}
+                    {(label == "Win").then(|| ic(icon::WIN, 14))}
+                    <span>{label}</span>
                 </button>
             }
         })
@@ -498,36 +583,99 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
         }
     });
 
-    let name = device.name.clone();
-    let back = move |_| {
+    let leave = move || {
         session::close();
         st.screen.set(Screen::List);
     };
-    let status = move || match ui.phase.get() {
-        Phase::Live => None,
+    let dev = StoredValue::new(device.clone());
+    // 같은 기기를 새 세션으로. DOM 은 다시 쓰이므로 요소에 남는 값은 on_load 에서 지운다.
+    let again = move |_| {
+        session::close();
+        crate::list::open(st, dev.get_value());
+    };
+    let cover = move || {
+        match ui.phase.get() {
+        Phase::Live | Phase::Lost => None,
         Phase::Connecting => Some(
-            view! { <div class="status"><p>{format!("「{name}」 화면을 여는 중…")}</p></div> }
-                .into_any(),
-        ),
-        Phase::Lost => Some(
-            view! { <div class="status"><p>"연결이 잠깐 끊겼습니다. 다시 잇는 중…"</p></div> }
-                .into_any(),
-        ),
-        Phase::Ended(m) => Some(
             view! {
                 <div class="status">
-                    <p>{if m.is_empty() { "연결을 끝냈습니다" } else { m }}</p>
-                    <button class="primary" on:click=back>"목록으로"</button>
+                    <div class="mid">{tile(os, true, 96)}<h1>{dev.with_value(|d| d.name.clone())}</h1>{steps(ui.step)}</div>
+                    <button class="secondary" on:click=move |_| leave()>"취소"</button>
                 </div>
             }
             .into_any(),
         ),
+        Phase::Ended(m) => {
+            let name = dev.with_value(|d| d.name.clone());
+            let blank = m == errors::NO_FRAME;
+            let title = if blank {
+                format!("{name} 화면이 오지 않습니다")
+            } else {
+                "연결이 끝났습니다".into()
+            };
+            Some(
+                view! {
+                    <div class="status">
+                        <div class="mid">
+                            <span class="badge-at">{tile(os, true, 96)}<span class="badge">{ic(icon::WARN, 24)}</span></span>
+                            <h1>{title}</h1>
+                            <p class="why">{m}</p>
+                            {blank.then(|| steps(ui.step))}
+                        </div>
+                        <div class="two">
+                            <button class="secondary" on:click=move |_| leave()>"목록"</button>
+                            <button class="primary" on:click=again>"다시 연결"</button>
+                        </div>
+                    </div>
+                }
+                .into_any(),
+            )
+        }
+    }
     };
-    let hint_text = move || {
-        if direct.get() {
-            "탭 = 그 자리 클릭 · 길게 = 오른쪽 클릭 · 길게 누른 뒤 끌기 = 끌기 · 끌기 = 스크롤 · 두 손가락 = 확대·이동"
+    let guide = move || {
+        let g: [(&str, &str, &str); 6] = if direct.get() {
+            [
+                (icon::TAP, "클릭", "그 자리 톡"),
+                (icon::MOVE, "오른쪽 클릭", "길게 누르기"),
+                (icon::SCROLL, "스크롤", "한 손가락 끌기"),
+                (icon::PINCH, "확대", "벌리기"),
+                (icon::TAP2, "화면 옮기기", "두 손가락 끌기"),
+                (icon::DRAG, "끌어 옮기기", "길게 누른 뒤 끌기"),
+            ]
         } else {
-            "한 손가락 끌기 = 커서 이동 · 탭 = 클릭 · 탭 후 끌기 = 끌기 · 두 손가락 탭 = 오른쪽 클릭 · 두 손가락 끌기 = 스크롤 · 벌리기 = 확대"
+            [
+                (icon::MOVE, "커서", "한 손가락 끌기"),
+                (icon::TAP, "클릭", "톡"),
+                (icon::TAP2, "오른쪽 클릭", "두 손가락 톡"),
+                (icon::SCROLL, "스크롤", "두 손가락 끌기"),
+                (icon::PINCH, "확대", "벌리기"),
+                (icon::DRAG, "끌어 옮기기", "톡 하고 끌기"),
+            ]
+        };
+        let (ch, h) = fit.get();
+        let top = if h - ch >= GUIDE_MIN_PX {
+            ch + 8.0
+        } else {
+            8.0
+        };
+        let title = if direct.get() {
+            "화면을 손가락으로 바로 누르세요"
+        } else {
+            "여기를 터치패드로 쓰세요"
+        };
+        view! {
+            <div class="hint" style=format!("top: {top}px")>
+                <p>{title}</p>
+                <small>"손을 대면 이 안내가 사라집니다"</small>
+                <ul>{g.map(|(p, what, how)| view! { <li>{ic(p, 32)}<span>{what}</span><small>{how}</small></li> }).collect_view()}</ul>
+            </div>
+        }
+    };
+    let dock_btn = move |s: Sheet, path: &'static str, label: &'static str| {
+        view! {
+            <button class="dk" class:on=move || sheet.get() == Some(s) aria-pressed=move || (sheet.get() == Some(s)).to_string()
+                on:click=move |_| toggle(s)>{ic(path, 24)}<span>{label}</span></button>
         }
     };
     let mode_btn = move |d: bool, label: &'static str| {
@@ -540,7 +688,21 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
     };
 
     view! {
-        <main class="remote" class:kbd-open=vk_open>
+        <main class=format!("remote {}", os_class(os, true)) class:sheet-open=move || sheet.get().is_some()>
+            <header class="top">
+                <div class="who">
+                    {tile(os, true, 36)}
+                    <div>
+                        <b>{device.name.clone()}</b>
+                        {move || ui.path.get().map(|p| view! {
+                            <span class="path" data-path=format!("{p:?}").to_lowercase()>
+                                {match p { NetPath::Relay => "중계 연결", NetPath::Direct => "직접 연결" }}
+                            </span>
+                        })}
+                    </div>
+                </div>
+                <button class="end" on:click=move |_| leave()>{ic(icon::X, 20)}<span>"끊기"</span></button>
+            </header>
             <div
                 class="stage"
                 node_ref=stage
@@ -559,26 +721,25 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
                     latched.set(with(|k| k.conv.latched().to_vec()));
                 }
             >
-                <video node_ref=video style=move || zoom.get().css()></video>
+                <video node_ref=video style=move || zoom.get().css()
+                    on:loadedmetadata=move |_| refit() on:resize=move |_| refit()></video>
                 {move || cursor.get().map(|(x, y)| view! {
                     <span class="cursor" style=format!("transform: translate({x}px, {y}px)")></span>
                 })}
-                {move || ui.path.get().map(|p| view! {
-                    <span class="path" data-path=format!("{p:?}").to_lowercase()>
-                        {match p { NetPath::Relay => "중계 연결", NetPath::Direct => "직접 연결" }}
-                    </span>
-                })}
-                {move || (hint.get() && ui.phase.get() == Phase::Live).then(|| view! {
-                    <p class="hint">{hint_text}</p>
-                })}
-                {status}
+                {move || (hint.get() && sheet.get().is_none() && ui.phase.get() == Phase::Live).then(guide)}
             </div>
             // 무대 밖에 둔다 — 무대의 터치 처리가 누름을 막지 않게.
-            {move || zoom.get().zoomed().then(|| view! {
-                <button class="zoom" on:click=move |_| { zoom.set(Zoom::default()); show_cursor(); }>
-                    {format!("{:.1}배 · 원래대로", zoom.get().s)}
-                </button>
-            })}
+            <div class="over">
+                {move || (ui.phase.get() == Phase::Lost).then(|| view! {
+                    <p class="lost" role="status">"연결이 잠깐 끊겼습니다. 다시 잇는 중"</p>
+                })}
+                <ask::Band/>
+                {move || zoom.get().zoomed().then(|| view! {
+                    <button class="zoom" on:click=move |_| { zoom.set(Zoom::default()); show_cursor(); }>
+                        {format!("{:.1}배 · 원래대로", zoom.get().s)}
+                    </button>
+                })}
+            </div>
             <textarea
                 class="kb"
                 node_ref=kb
@@ -598,22 +759,52 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
                 on:compositionend=move |_| { with(|s| s.composing = false); sync_text(); }
                 on:input=move |_| if !with(|s| s.composing) { sync_text() }
             ></textarea>
-            <nav class="keys" aria-label="특수키">
-                <button class="key" class:on=vk_open aria-label="가상 키보드" aria-pressed=move || vk_open.get().to_string()
-                    on:click=move |_| toggle_vk()>"자판"</button>
-                {bar}
-                <button class="key" aria-label="더 보기" popovertarget="more">"⋯"</button>
-                <button class="key end" on:click=move |_| { session::close(); st.screen.set(Screen::List); }>"끊기"</button>
+            {move || sheet.get().map(|s| view! {
+                <div class="sheet" node_ref=sheet_ref>
+                    {match s {
+                        Sheet::Board => view! { <VKbd on=on_vkey/> }.into_any(),
+                        Sheet::Keys => view! { <Keys os on=on_vkey/> }.into_any(),
+                        Sheet::Panel => view! { <Panel device=dev.get_value()/> }.into_any(),
+                    }}
+                </div>
+            })}
+            <nav class="mods" aria-label="특수키">{bar}</nav>
+            <nav class="dock" aria-label="도구">
+                {dock_btn(Sheet::Board, icon::KBD, "자판")}
+                {dock_btn(Sheet::Keys, icon::BOLT, "단축키")}
+                {dock_btn(Sheet::Panel, icon::GRID, "패널")}
+                <button class="dk" popovertarget="more">{ic(icon::DOTS, 24)}<span>"더 보기"</span></button>
             </nav>
-            {move || vk_open.get().then(|| view! { <VKbd on=on_vkey/> })}
             <div id="more" class="menu" popover="auto">
                 <p class="muted">"조작 방식"</p>
-                <div class="pair">{mode_btn(false, "트랙패드")}{mode_btn(true, "직접 터치")}</div>
+                <div class="two">{mode_btn(false, "터치패드")}{mode_btn(true, "직접 터치")}</div>
                 <button class="item" popovertarget="more" popovertargetaction="hide" on:click=move |_| {
-                    if vk_open.get_untracked() { toggle_vk(); }
+                    sheet.set(None);
+                    refit();
                     focus_kb();
                 }>"폰 자판 열기(받아쓰기·밀어 쓰기)"</button>
+                <button class="item" popovertarget="more" popovertargetaction="hide" on:click=move |_| {
+                    sheet.set(None);
+                    refit();
+                    hint.set(true);
+                }>"손짓 보기"</button>
             </div>
+            {cover}
         </main>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 맥 자판의 delete 는 앞 글자를 지운다. Windows 의 Del 은 뒤 글자.
+    #[test]
+    fn mods_match_each_keyboard() {
+        assert_eq!(mods(Os::Macos)[5].2, input::HID_BACKSPACE);
+        assert_eq!(mods(Os::Windows)[5].2, input::HID_DELETE);
+        for i in 0..5 {
+            assert_eq!(mods(Os::Macos)[i].2, mods(Os::Windows)[i].2);
+        }
     }
 }

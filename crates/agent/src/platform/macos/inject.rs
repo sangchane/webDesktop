@@ -109,6 +109,39 @@ fn post(ev: Option<CFRetained<CGEvent>>, flags: CGEventFlags) -> bool {
     true
 }
 
+/// 이미 만들어진 이벤트(미디어 키)를 보낸다.
+pub fn post_event(ev: &CGEvent) {
+    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(ev));
+}
+
+/// 키 조합 한 번(FR-024) — HID 자리로 차례로 누르고 거꾸로 놓는다. 하나라도 못 보내면 false(놓기는 끝까지 한다).
+pub fn chord(hids: &[u16]) -> bool {
+    // 화살표는 실제 키보드처럼 Fn·숫자판 표시가 있어야 Mission Control 단축키로 안다.
+    let arrow = if hids.iter().any(|h| matches!(h, 0x4F..=0x52)) {
+        CGEventFlags::MaskSecondaryFn | CGEventFlags::MaskNumericPad
+    } else {
+        CGEventFlags::empty()
+    };
+    let mut held = CGEventFlags::empty();
+    let mut ok = true;
+    let steps = hids
+        .iter()
+        .map(|&h| (h, true))
+        .chain(hids.iter().rev().map(|&h| (h, false)));
+    for (h, down) in steps {
+        let f = mod_flag(h);
+        held = if down { held | f } else { held - f };
+        let extra = if f.is_empty() {
+            arrow
+        } else {
+            CGEventFlags::empty()
+        };
+        ok &=
+            key(h).is_some_and(|c| post(CGEvent::new_keyboard_event(None, c, down), held | extra));
+    }
+    ok
+}
+
 fn cg_button(b: MouseButton) -> CGMouseButton {
     match b {
         MouseButton::Left => CGMouseButton::Left,

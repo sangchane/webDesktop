@@ -1,5 +1,5 @@
 //! 상주 계층 — 설정·기기 키·등록(E-04)·허브 서명 WS(E-05)·재접속 (04 「코드 구조」 resident).
-use crate::{ask, helper, platform};
+use crate::{ask, helper, panel, platform};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
@@ -413,6 +413,7 @@ pub async fn run(cfg: &Config, key: &SigningKey) -> Stop {
     let mut wait = 1;
     let mut sessions = Sessions::new();
     let mut asks = ask::Asks::new();
+    let mut panel = panel::Panel::new();
     // 시험은 WEBDESKTOP_ASK_PORT 로 사용자 에이전트와 겹치지 않게.
     let port = std::env::var("WEBDESKTOP_ASK_PORT")
         .ok()
@@ -420,7 +421,7 @@ pub async fn run(cfg: &Config, key: &SigningKey) -> Stop {
         .unwrap_or(proto::ASK_PORT);
     tokio::spawn(ask::serve(port, asks.tx.clone()));
     loop {
-        match connect(cfg, key, &mut sessions, &mut asks).await {
+        match connect(cfg, key, &mut sessions, &mut asks, &mut panel).await {
             Outcome::Stop(s) => return s,
             Outcome::Retry { healthy, why } => {
                 if healthy {
@@ -430,6 +431,7 @@ pub async fn run(cfg: &Config, key: &SigningKey) -> Stop {
                 println!("허브 연결이 끊겼습니다({why}). {wait}초 뒤 다시 붙습니다.");
                 // 끊긴 동안 온 권한 요청은 기다리지 않고 터미널 창으로(FR-023).
                 let until = Instant::now() + Duration::from_secs(wait);
+                panel.offline();
                 loop {
                     tokio::select! {
                         _ = sleep_until(until) => break,
@@ -447,6 +449,7 @@ async fn connect(
     key: &SigningKey,
     sessions: &mut Sessions,
     asks: &mut ask::Asks,
+    panel: &mut panel::Panel,
 ) -> Outcome {
     let beat = Duration::from_secs(proto::AGENT_HEARTBEAT_SEC);
     let silent = Duration::from_secs(proto::OFFLINE_DETECT_SEC);
@@ -455,12 +458,12 @@ async fn connect(
         Ok(Err(e)) => return retry(e),
         Err(_) => return retry("접속 시간 초과"),
     };
-    let nonce = match timeout(beat, ws.next()).await {
+    let (nonce, skew) = match timeout(beat, ws.next()).await {
         Ok(Some(Ok(Message::Text(t)))) => match proto::parse::<WsMsg>(&t) {
             Ok(WsMsg::Hello { proto, .. }) if proto != PROTO_MAJOR => {
                 return Outcome::Stop(Stop::Upgrade)
             }
-            Ok(WsMsg::Hello { nonce, .. }) => nonce,
+            Ok(WsMsg::Hello { nonce, now, .. }) => (nonce, now - clock_ms()),
             _ => return retry("hello 아님"),
         },
         _ => return retry("hello 없음"),
@@ -498,6 +501,12 @@ async fn connect(
                 if !sessions.forward(gen, &m) {
                     continue;
                 }
+                let m = serde_json::to_string(&m).expect("WsMsg 직렬화");
+                if let Err(e) = ws.send(Message::text(m)).await {
+                    return Outcome::Retry { healthy, why: e.to_string() };
+                }
+            }
+            Some(m) = panel.rx.recv() => {
                 let m = serde_json::to_string(&m).expect("WsMsg 직렬화");
                 if let Err(e) = ws.send(Message::text(m)).await {
                     return Outcome::Retry { healthy, why: e.to_string() };
@@ -541,6 +550,14 @@ async fn connect(
                             }
                         }
                     }
+                    Ok(m @ WsMsg::PanelDo { .. }) => {
+                        if let Some(m) = panel.on_hub(m, clock_ms() + skew) {
+                            let m = serde_json::to_string(&m).expect("WsMsg 직렬화");
+                            if let Err(e) = ws.send(Message::text(m)).await {
+                                return Outcome::Retry { healthy, why: e.to_string() };
+                            }
+                        }
+                    }
                     Ok(m) => sessions.on_hub(m),
                     Err(kind) => warn!(event = "hub.bad_msg", kind = ?kind),
                 },
@@ -548,6 +565,12 @@ async fn connect(
             }}
         }
     }
+}
+
+fn clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 #[cfg(test)]

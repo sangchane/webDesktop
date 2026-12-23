@@ -41,8 +41,12 @@ windows-sys = { version = "0.61", features = [
   "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_Environment",
+  "Win32_System_Memory",
   "Win32_System_Registry",
   "Win32_System_RemoteDesktop",
+  "Win32_System_Shutdown",
   "Win32_System_StationsAndDesktops",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
@@ -54,6 +58,8 @@ str0m = { version = "0.26.0", default-features = false, features = ["apple-crypt
 # 화면 캡처(ScreenCaptureKit)·입력(CGEvent) — objc2 계열(MIT, Swift 다리 없음).
 objc2 = "0.6"
 objc2-foundation = "0.3"
+# 미디어 키(재생·이전·다음)는 AppKit 의 NSEvent 로만 만들 수 있다.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSGraphicsContext", "objc2-core-graphics"] }
 objc2-screen-capture-kit = "0.3"
 objc2-core-media = "0.3"
 objc2-core-video = "0.3"

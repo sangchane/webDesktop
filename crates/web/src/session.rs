@@ -4,6 +4,7 @@ use crate::api::{self, window};
 use crate::errors::{self, Fail};
 use crate::hub;
 use crate::measure::{self, Meter};
+use crate::shot;
 use js_sys::{Function, Reflect, JSON};
 use leptos::prelude::*;
 use proto::{parse, Control, EndReason, ErrorType, Input, NetPath, SessionReq, SessionResp, WsMsg};
@@ -35,11 +36,15 @@ pub enum Phase {
 #[derive(Clone, Copy)]
 pub struct Ui {
     pub phase: RwSignal<Phase>,
+    /// 여는 중 어디까지 왔나 — 0 시작, 1 기기 찾음, 2 연결됨(첫 화면을 기다림).
+    pub step: RwSignal<u8>,
     pub path: RwSignal<Option<NetPath>>,
 }
 
 struct Live {
     session_id: String,
+    device_id: String,
+    video: HtmlVideoElement,
     pc: RtcPeerConnection,
     input: RtcDataChannel,
     ui: Ui,
@@ -112,7 +117,7 @@ async fn try_open(
     let s: Result<SessionResp, Fail> = api::post(
         "/api/sessions",
         &SessionReq {
-            device_id,
+            device_id: device_id.clone(),
             viewer_id: api::viewer_id(),
         },
     )
@@ -129,6 +134,7 @@ async fn try_open(
         }
         return Ok(());
     }
+    ui.step.set(1);
     let policy = if api::relay_only() { "relay" } else { "all" };
     let cfg = js(&json!({ "iceServers": s.ice_servers, "iceTransportPolicy": policy }));
     let pc = RtcPeerConnection::new_with_configuration(cfg.unchecked_ref()).map_err(internal)?;
@@ -140,6 +146,8 @@ async fn try_open(
     let control = pc.create_data_channel("control");
     let live = Rc::new(Live {
         session_id: s.session_id.clone(),
+        device_id,
+        video: video.clone(),
         pc: pc.clone(),
         input,
         ui,
@@ -249,6 +257,7 @@ fn on_ice_state() {
             if let Some(t) = l.lost_at.take() {
                 l.reconnect_ms.borrow_mut().push((api::now_ms() - t) as u32);
             }
+            l.ui.step.set(2);
             if l.first_frame_ms.get().is_some() {
                 l.ui.phase.set(Phase::Live);
             }
@@ -465,6 +474,9 @@ fn teardown(msg: Option<&'static str>) {
         return;
     };
     report(&l);
+    if l.first_frame_ms.get().is_some() {
+        shot::save(&l.video, &l.device_id);
+    }
     window().clear_interval_with_handle(l.timer.get());
     l.pc.close();
     if let Some(m) = msg {

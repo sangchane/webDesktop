@@ -12,7 +12,7 @@ import { chromium } from 'playwright';
 import { ROOT, APP, jwt, hub, agentKey, enrollBody, connectAgent, startStack, stopStack } from './stack.mjs';
 
 const UI_CHECK =
-  process.env.UI_CHECK ?? join(homedir(), '.claude/plugins/cache/sangchane/dev/1.14.0/skills/ui/scripts/ui-check.mjs');
+  process.env.UI_CHECK ?? join(homedir(), '.claude/plugins/cache/sangchane/dev/1.19.0/skills/ui/scripts/ui-check.mjs');
 const OUT = mkdtempSync(join(tmpdir(), 'webdesktop-web-'));
 const HID = { enter: 0x28, esc: 0x29, ctrl: 0xe0, c: 0x06 };
 
@@ -98,6 +98,17 @@ async function viewerPage(opts) {
   return page;
 }
 
+/** 무대 위쪽에 붙은 PC 그림의 자리(영상 요소의 빈 띠 뺌, 확대 반영). */
+const picture = (page) =>
+  page.evaluate(() => {
+    const v = document.querySelector('video');
+    const r = v.getBoundingClientRect();
+    const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+    const [width, height] = [v.videoWidth * k, v.videoHeight * k];
+    return { x: r.left + (r.width - width) / 2, y: r.top, width, height };
+  });
+const dock = (page, name) => page.locator('.dock').getByRole('button', { name });
+
 /** 지금 화면을 스크립트 없는 HTML 로 떠서 ui-check 에 준다. */
 async function snapshot(page, name) {
   const html = (await page.content()).replace(/<script[\s\S]*?<\/script>/g, '').replace(/<link[^>]+(modulepreload|preload)[^>]*>/g, '');
@@ -132,7 +143,7 @@ test('빈 목록 → 기기 추가 화면에 코드·설치 링크', async () =>
   const code = await desk.locator('[data-code]').getAttribute('data-code', { timeout: 15000 });
   assert.match(code, /^[2-9A-HJ-NP-Z]{8}$/);
   assert.match(await desk.locator('.link-text').innerText(), /\/agent\/install\/windows\?t=/);
-  await desk.getByText(/분 \d+초 뒤 만료/).waitFor();
+  await desk.getByText(/분 \d+초 남음/).waitFor();
   await snapshot(desk, 'add');
   // 새 PC: 화면의 코드로 등록하고 서명 WS 로 붙는다.
   const key = agentKey();
@@ -144,13 +155,14 @@ test('빈 목록 → 기기 추가 화면에 코드·설치 링크', async () =>
 });
 
 test('새 PC 가 붙으면 목록으로 돌아가 「켜짐」', async () => {
-  await desk.getByText('「집 PC」를 추가했습니다').waitFor({ timeout: 15000 });
-  await desk.locator(`[data-device="${deviceId}"]`).getByText('켜짐').waitFor();
+  await desk.getByText('집 PC: 추가했습니다').waitFor({ timeout: 15000 });
+  await desk.locator(`[data-device="${deviceId}"]`).getByText('Windows').waitFor();
+  assert.ok(await desk.locator(`[data-open="${deviceId}"]`).isEnabled(), '화면 열기를 누를 수 있다');
   await snapshot(desk, 'list');
 });
 
 test('기기를 누르면 영상이 나오고 첫 프레임·경로를 허브로 보낸다', async () => {
-  await desk.locator(`[data-device="${deviceId}"]`).click();
+  await desk.locator(`[data-open="${deviceId}"]`).click();
   await desk.locator('.status').waitFor({ state: 'detached', timeout: 20000 });
   assert.ok((await desk.locator('video').evaluate((v) => v.videoWidth)) > 0, '영상 크기');
   await desk.getByText('직접 연결').waitFor();
@@ -161,7 +173,7 @@ test('기기를 누르면 영상이 나오고 첫 프레임·경로를 허브로
 
 test('마우스·글자·한글·Enter·특수키 막대가 input 채널로 간다', async () => {
   const sid = sessionOf(0);
-  const box = await desk.locator('video').boundingBox();
+  const box = await picture(desk);
   await desk.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   const clicks = await eventually(async () => {
     const v = await inputs(desk, sid);
@@ -199,13 +211,14 @@ test('마우스·글자·한글·Enter·특수키 막대가 input 채널로 간�
 
 test('폰에서 열면 앞 화면에 이어받기 안내, 폰의 탭은 가운데 클릭', async () => {
   phone = await viewerPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  await phone.locator(`[data-device="${deviceId}"]`).tap();
+  await phone.locator(`[data-open="${deviceId}"]`).tap();
   await desk.getByText('다른 기기에서 이 화면을 열었습니다').waitFor({ timeout: 15000 });
   assert.ok(toAgent.some((m) => m.t === 'session.end' && m.session_id === sessionOf(0) && m.reason === 'taken_over'));
   await phone.locator('.status').waitFor({ state: 'detached', timeout: 20000 });
-  await phone.getByText('탭 = 클릭').waitFor();
-  const box = await phone.locator('video').boundingBox();
-  await phone.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await phone.getByText('여기를 터치패드로 쓰세요').waitFor();
+  // PC 화면은 위에 붙고, 그 아래 빈 곳도 터치패드다.
+  const box = await phone.locator('.stage').boundingBox();
+  await phone.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 40);
   const v = await eventually(async () => {
     const v = await inputs(phone, sessionOf(1));
     return v.some((i) => i.t === 'mouse_button' && !i.down) && v;
@@ -236,7 +249,7 @@ test('폰 가상 키보드: 한글 문장·Ctrl+C·F5 (SC-011)', async () => {
   const from = (await inputs(phone, sid)).length;
   const videoBox = () => phone.locator('video').boundingBox();
   const before = await videoBox();
-  await phone.getByRole('button', { name: '가상 키보드' }).tap();
+  await dock(phone, '자판').tap();
   const kb = phone.getByRole('group', { name: '가상 키보드' });
   await kb.waitFor();
   // 키보드는 화면 위에 덮인다 — PC 화면 크기·자리가 그대로(사용자 2026-11-24 「화면이 축소가 되네」).
@@ -268,26 +281,25 @@ test('폰 가상 키보드: 한글 문장·Ctrl+C·F5 (SC-011)', async () => {
   );
 
   // 키보드를 열어도 막대·키가 폰 폭 안에 있고 누를 만한 크기다.
-  for (const b of await phone.locator('.vk, .keys .key').all()) {
+  for (const b of await phone.locator('.vk, .mods .key').all()) {
     const r = await b.boundingBox();
     assert.ok(r.x >= 0 && r.x + r.width <= 390 && r.height >= 34, `${await b.textContent()}: ${JSON.stringify(r)}`);
   }
   // 키보드는 무대 위에 덮이고, 특수키 막대는 무대 아래에 그대로 있다.
   const stage = await phone.locator('.stage').boundingBox();
   const vk = await kb.boundingBox();
-  const bar = await phone.locator('.keys').boundingBox();
+  const bar = await phone.locator('.mods').boundingBox();
   assert.ok(vk.y >= stage.y && vk.y + vk.height <= stage.y + stage.height + 0.5, '키보드가 무대 안에 덮인다');
   assert.ok(stage.y + stage.height <= bar.y + 0.5, '막대는 무대 아래');
   await phone.screenshot({ path: join(OUT, 'remote-vkbd-390.png') });
-  await phone.getByRole('button', { name: '가상 키보드' }).tap();
+  await dock(phone, '자판').tap();
   await kb.waitFor({ state: 'detached' });
 });
 
-test('가상 키보드 AI 층: Claude Code·Codex 단축키가 한 번에 간다', async () => {
+test('단축키 판: Claude Code 단축키가 한 번에 간다', async () => {
   const sid = sessionOf(1);
-  await phone.getByRole('button', { name: '가상 키보드' }).tap();
-  const kb = phone.getByRole('group', { name: '가상 키보드' });
-  await kb.getByRole('button', { name: 'AI 단축키' }).tap();
+  await dock(phone, '단축키').tap();
+  const kb = phone.getByRole('group', { name: '단축키' });
   const mark = (await inputs(phone, sid)).length;
   await kb.getByRole('button', { name: '모드 (Shift+Tab)' }).tap();
   await kb.getByRole('button', { name: '되감기 (Esc 두 번)' }).tap();
@@ -303,23 +315,23 @@ test('가상 키보드 AI 층: Claude Code·Codex 단축키가 한 번에 간다
     [HID.ctrl, true], [0x0d, true], [0x0d, false], [HID.ctrl, false],
     [0xe2, true], [0x2b, true], [0x2b, false], [0xe2, false],
   ]);
-  for (const b of await kb.locator('.vk').all()) {
+  for (const b of await kb.locator('.hk').all()) {
     const r = await b.boundingBox();
-    assert.ok(r.x >= 0 && r.x + r.width <= 390 && r.height >= 34, `${await b.textContent()}: ${JSON.stringify(r)}`);
+    assert.ok(r.x >= 0 && r.x + r.width <= 390 && r.height >= 44, `${await b.textContent()}: ${JSON.stringify(r)}`);
   }
   await phone.screenshot({ path: join(OUT, 'remote-vkbd-ai-390.png') });
-  await phone.getByRole('button', { name: '가상 키보드' }).tap();
+  await dock(phone, '단축키').tap();
   await kb.waitFor({ state: 'detached' });
 });
 
 test('가상 키보드 → 폰 자판으로 바꿔 쳐도 호스트 글이 지워지지 않는다', async () => {
   const sid = sessionOf(1);
   const from = (await inputs(phone, sid)).length;
-  await phone.getByRole('button', { name: '가상 키보드' }).tap();
+  await dock(phone, '자판').tap();
   const kb = phone.getByRole('group', { name: '가상 키보드' });
-  await kb.getByRole('button', { name: '글자' }).tap(); // 마지막 탭(단축키)을 기억하고 연다
+  await kb.getByRole('button', { name: '글자' }).tap(); // 마지막 탭(기능키)을 기억하고 연다
   for (const k of 'ab') await kb.getByRole('button', { name: k, exact: true }).tap();
-  await phone.getByRole('button', { name: '더 보기' }).tap();
+  await phone.locator('.dock').getByRole('button', { name: '더 보기' }).tap();
   await phone.getByRole('button', { name: /폰 자판 열기/ }).tap();
   await kb.waitFor({ state: 'detached' });
   await phone.keyboard.insertText('d');
@@ -332,7 +344,7 @@ test('가상 키보드 → 폰 자판으로 바꿔 쳐도 호스트 글이 지�
 
 test('폰 집기 확대 뒤 직접 터치 탭이 확대된 화면의 그 자리를 누른다', async () => {
   const sid = sessionOf(1);
-  const st = await phone.locator('.stage').boundingBox();
+  const st = await picture(phone);
   const [cx, cy] = [st.x + st.width / 2, st.y + st.height / 2];
   const cdp = await phone.context().newCDPSession(phone);
   const two = (d) => [{ x: cx - d, y: cy, id: 0 }, { x: cx + d, y: cy, id: 1 }];
@@ -343,18 +355,13 @@ test('폰 집기 확대 뒤 직접 터치 탭이 확대된 화면의 그 자리�
   const scale = await phone.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('video')).transform).a);
   assert.ok(scale > 4, `확대 ${scale}`);
 
-  await phone.getByRole('button', { name: '더 보기' }).tap();
+  await phone.locator('.dock').getByRole('button', { name: '더 보기' }).tap();
   await phone.getByRole('button', { name: '직접 터치' }).tap();
   const mark = (await inputs(phone, sid)).length;
   const [px, py] = [cx + 30, cy + 12];
   // 기대값은 브라우저가 그린 영상 자리(getBoundingClientRect — 확대 반영)에서 따로 계산한다.
-  const want = await phone.evaluate(([px, py]) => {
-    const v = document.querySelector('video');
-    const r = v.getBoundingClientRect();
-    const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
-    const [cw, ch] = [v.videoWidth * k, v.videoHeight * k];
-    return [(px - r.left - (r.width - cw) / 2) / cw, (py - r.top - (r.height - ch) / 2) / ch];
-  }, [px, py]);
+  const pic = await picture(phone);
+  const want = [(px - pic.x) / pic.width, (py - pic.y) / pic.height];
   await phone.touchscreen.tap(px, py);
   const v = await eventually(async () => {
     const v = (await inputs(phone, sid)).slice(mark);
@@ -370,7 +377,8 @@ test('폰 집기 확대 뒤 직접 터치 탭이 확대된 화면의 그 자리�
 
 test('끊기 → 에이전트에 viewer_closed, 목록으로', async () => {
   await phone.getByRole('button', { name: '끊기' }).click();
-  await phone.getByRole('heading', { name: '내 기기' }).waitFor();
+  await phone.locator(`[data-open="${deviceId}"]`).waitFor();
+  await phone.locator('.pic img').waitFor(); // 마지막 화면 그림이 이 폰에 남는다
   await eventually(
     () => toAgent.some((m) => m.t === 'session.end' && m.session_id === sessionOf(1) && m.reason === 'viewer_closed'),
     'viewer_closed',
@@ -383,7 +391,8 @@ test('권한 요청 카드: 두 화면에 뜨고, 폰에서 허용 → 에이전
   for (const pg of [phone, desk]) {
     const card = pg.getByRole('alertdialog');
     await card.waitFor();
-    await card.getByText('집 PC · proj').waitFor();
+    await card.getByText('집 PC').waitFor();
+    await card.getByText('Claude Code, proj 폴더, Bash').waitFor();
     assert.equal(await card.locator('.ask-detail').textContent(), detail);
   }
   const box = await phone.getByRole('alertdialog').boundingBox();
@@ -415,6 +424,73 @@ test('권한 요청 카드: 두 화면에 뜨고, 폰에서 허용 → 에이전
   await desk.getByRole('alertdialog').waitFor({ state: 'detached' });
 });
 
+test('권한 요청 「나중에」: 답은 안 가고 노란 띠로 남아, 누르면 카드가 다시 뜬다', async () => {
+  const n = toAgent.filter((m) => m.t === 'ask.answer').length;
+  send({ t: 'ask.new', ask_id: 'ask4', device_id: deviceId, project: 'proj', tool: 'Edit', detail: 'a.rs', truncated: false, wait_sec: 110 });
+  await phone.getByText('이 파일을 고칠까요?').waitFor();
+  await phone.getByRole('button', { name: '나중에' }).click();
+  await phone.getByRole('alertdialog').waitFor({ state: 'detached' });
+  assert.equal(await phone.locator('.shield').count(), 1, '카드가 사라진 직후의 두 번째 탭은 뒤 단추에 닿지 않는다');
+  await phone.getByText('집 PC 명령, 허용할까요?').click();
+  await phone.getByRole('alertdialog').waitFor();
+  assert.equal(toAgent.filter((m) => m.t === 'ask.answer').length, n, '나중에는 거부가 아니다');
+  send({ t: 'ask.done', ask_id: 'ask4', device_id: deviceId });
+  for (const pg of [phone, desk]) await pg.getByRole('alertdialog').waitFor({ state: 'detached' });
+});
+
+test('패널: 화면을 열지 않고 누르면 에이전트로 가고, 결과가 누른 폰에만 보인다 (FR-024)', async () => {
+  const started = toAgent.filter((m) => m.t === 'session.start').length;
+  const last = (action) => eventually(() => toAgent.findLast((m) => m.t === 'panel.do' && m.action === action), action);
+  const reply = (m, error = null, text = null) => send({ t: 'panel.done', req_id: m.req_id, device_id: deviceId, viewer_id: m.viewer_id, error, text });
+  const btn = (name) => phone.getByRole('group', { name: '패널' }).getByRole('button', { name, exact: true });
+  await snapshot(phone, 'home-phone');
+
+  await btn('터미널').tap();
+  await phone.locator('[data-act=terminal].busy').waitFor();
+  reply(await last('terminal'));
+  await phone.locator('[data-act=terminal].done').waitFor();
+  await phone.locator('[data-act=terminal].done').waitFor({ state: 'detached' });
+
+  await btn('VS Code').tap();
+  reply(await last('vscode'), 'not_installed');
+  await phone.getByText('집 PC: 이 앱이 설치되어 있지 않습니다').waitFor();
+  assert.equal(await desk.locator('.toast').count(), 0, '다른 화면에는 안 보인다');
+
+  // 클립보드 — 폰 글이 그대로 가고, 온 글은 폰 클립보드로.
+  await phone.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: APP });
+  await phone.evaluate(() => navigator.clipboard.writeText('폰 글\n둘째 줄'));
+  await btn('PC에 붙여넣기').tap();
+  const p = await last('paste');
+  assert.equal(p.text.replace(/\r/g, ''), '폰 글\n둘째 줄');
+  reply(p);
+  await phone.getByText('집 PC: 붙여넣었습니다').waitFor();
+  await btn('PC에서 복사').tap();
+  reply(await last('copy'), null, 'PC 글');
+  await phone.getByText('집 PC: 글을 여기로 복사했습니다').waitFor();
+  assert.equal(await phone.evaluate(() => navigator.clipboard.readText()), 'PC 글');
+
+  // 브라우저가 클립보드를 막으면(iOS 는 늦은 쓰기를 막는다) 글을 보이고 직접 복사·붙여넣기 하게 한다.
+  await phone.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('막힘'));
+    navigator.clipboard.readText = () => Promise.reject(new Error('막힘'));
+  });
+  const before = toAgent.filter((m) => m.t === 'panel.do').length;
+  await btn('PC에서 복사').tap();
+  await eventually(() => toAgent.filter((m) => m.t === 'panel.do').length > before, '두 번째 복사');
+  reply(await last('copy'), null, '막힌 글');
+  await phone.getByRole('dialog').getByText('막힌 글').waitFor();
+  await phone.getByRole('button', { name: '닫기' }).tap();
+  await btn('PC에 붙여넣기').tap();
+  await phone.getByRole('textbox', { name: '보낼 글' }).fill('직접 넣은 글');
+  await phone.getByRole('button', { name: '보내기' }).tap();
+  await eventually(() => toAgent.some((m) => m.t === 'panel.do' && m.text === '직접 넣은 글'), '상자에서 보낸 글');
+
+  // 답이 없으면(옛 에이전트) 이유를 보인다.
+  await btn('시작').tap();
+  await phone.getByText('집 PC: 답이 없습니다').waitFor({ timeout: 10000 });
+  assert.equal(toAgent.filter((m) => m.t === 'session.start').length, started, '세션을 열지 않았다');
+});
+
 test('?bench=3 — 저절로 3번 열고, 앞 2번은 닫고, 마지막은 열어 둔다 (SC-002 시험)', async () => {
   const n0 = toAgent.filter((m) => m.t === 'session.start').length;
   const page = await viewerPage();
@@ -429,7 +505,7 @@ test('?bench=3 — 저절로 3번 열고, 앞 2번은 닫고, 마지막은 열�
 });
 
 test('ui-check: 빈 목록·목록·기기 추가·가상 키보드·권한 요청 카드 (1440·390)', { skip: !existsSync(UI_CHECK) && 'ui-check 없음' }, () => {
-  for (const name of ['list-empty', 'list', 'add', 'remote-vkbd', 'ask-phone']) {
+  for (const name of ['list-empty', 'list', 'home-phone', 'add', 'remote-vkbd', 'ask-phone']) {
     try {
       const out = execFileSync('node', [UI_CHECK, join(OUT, `${name}.html`), '--out', join(OUT, 'shots')], { encoding: 'utf8' });
       assert.match(out, /ui-check passed/, out);

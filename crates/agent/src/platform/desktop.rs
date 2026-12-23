@@ -33,6 +33,20 @@ fn name(h: HDESK) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
+/// 지금 입력이 가는 곳이 사용자 바탕 화면인가 — 잠금·로그인·UAC 화면이면 false. 실을 옮기지 않는다(패널 FR-024).
+pub fn unlocked() -> bool {
+    // SAFETY: 여기서 열고 여기서 닫는다.
+    unsafe {
+        let h = OpenInputDesktop(0, 0, GENERIC_ALL);
+        if h.is_null() {
+            return false;
+        }
+        let ok = name(h).eq_ignore_ascii_case("Default");
+        CloseDesktop(h);
+        ok
+    }
+}
+
 /// 입력 바탕 화면이 이 실의 것과 다르면 옮긴다. 옮겼으면 새 이름(캡처는 복제를 다시 만들어야 한다).
 pub fn follow_input() -> std::io::Result<Option<String>> {
     // SAFETY: 돌려받은 핸들은 아래에서 닫거나 OPENED 에 맡긴다.

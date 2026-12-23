@@ -1,6 +1,7 @@
 //! macOS OS 호출 — 키 파일·자동 시작(LaunchAgent)·권한 요청 (SPEC 03). 캡처·입력은 하위 모듈.
 pub mod capture;
 pub mod inject;
+pub mod panel;
 
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};

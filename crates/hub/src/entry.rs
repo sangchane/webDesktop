@@ -52,6 +52,9 @@ struct ViewerAtt {
     /// 연 시각 — 아직 ping 을 안 보낸 뷰어가 산 것인지 가린다(FR-023).
     #[serde(default)]
     opened_at: i64,
+    /// 허브 시계 − 뷰어 시계(ms).
+    #[serde(default)]
+    skew: i64,
 }
 
 #[durable_object]
@@ -542,6 +545,7 @@ impl Hub {
         pair.server.send(&WsMsg::Hello {
             nonce,
             proto: PROTO_MAJOR,
+            now: now_ms,
         })?;
         Response::from_websocket(pair.client)
     }
@@ -661,6 +665,7 @@ impl Hub {
             viewer_id,
             ready: false,
             opened_at: now_ms,
+            skew: 0,
         };
         if let Err(e) = pair.server.serialize_attachment(att) {
             let _ = pair.server.close(Some(1011), Some("internal"));
@@ -837,12 +842,17 @@ impl Hub {
         };
         if !att.ready {
             match msg {
-                WsMsg::ViewerHello { viewer_id, proto } if viewer_id == att.viewer_id => {
+                WsMsg::ViewerHello {
+                    viewer_id,
+                    proto,
+                    now: theirs,
+                } if viewer_id == att.viewer_id => {
                     if proto != PROTO_MAJOR {
                         ws_error(ws, ErrorType::UpgradeRequired, true);
                         return Ok(());
                     }
                     att.ready = true;
+                    att.skew = now() - theirs;
                     ws.serialize_attachment(&att)?;
                     // 붙은 순간의 목록 — 목록 조회와 연결 사이에 바뀐 것을 놓치지 않게.
                     let now_ms = now();
@@ -877,6 +887,53 @@ impl Hub {
                     let _ = a.send(&msg);
                 }
                 None => ws_error(ws, ErrorType::DeviceOffline, false),
+            }
+            return Ok(());
+        }
+        // FR-024 — 저장하지 않고 그 기기로. 결과가 누른 뷰어에게만 가게 viewer_id 를 이 연결의 값으로 덮는다. 글(text)은 로그 금지.
+        if let WsMsg::PanelDo {
+            req_id,
+            device_id,
+            action,
+            text,
+            at,
+            ..
+        } = msg
+        {
+            // 연결이 멈췄다 풀리며 한꺼번에 온 옛 단추 — 폰은 이미 실패로 보였다.
+            let at = at + att.skew;
+            if now() - at >= proto::PANEL_WAIT_SEC as i64 * 1000 {
+                log(
+                    "info",
+                    "panel.late",
+                    json!({ "device_id": device_id, "req_id": req_id }),
+                );
+                return Ok(());
+            }
+            log(
+                "info",
+                "panel.do",
+                json!({ "device_id": device_id, "req_id": req_id, "action": action }),
+            );
+            let sent = self.agent_for(&device_id).is_some_and(|a| {
+                a.send(&WsMsg::PanelDo {
+                    req_id: req_id.clone(),
+                    device_id: device_id.clone(),
+                    viewer_id: att.viewer_id.clone(),
+                    action,
+                    text,
+                    at,
+                })
+                .is_ok()
+            });
+            if !sent {
+                let _ = ws.send(&WsMsg::PanelDone {
+                    req_id,
+                    device_id,
+                    viewer_id: att.viewer_id,
+                    error: Some(proto::PanelError::Offline),
+                    text: None,
+                });
             }
             return Ok(());
         }
@@ -1030,6 +1087,30 @@ impl Hub {
                 for (v, _) in self.viewers() {
                     let _ = v.send(&m);
                 }
+                return Ok(());
+            }
+            WsMsg::PanelDone {
+                req_id,
+                viewer_id,
+                error,
+                text,
+                ..
+            } => {
+                log(
+                    "info",
+                    "panel.done",
+                    json!({ "device_id": device_id, "req_id": req_id, "error": error }),
+                );
+                self.send_viewer(
+                    &viewer_id,
+                    &WsMsg::PanelDone {
+                        req_id,
+                        device_id: device_id.to_owned(),
+                        viewer_id: viewer_id.clone(),
+                        error,
+                        text,
+                    },
+                );
                 return Ok(());
             }
             _ => {}

@@ -5,6 +5,9 @@
 pub const ZOOM_MAX: f64 = 6.0;
 pub const PAN_EDGE_PCT: f64 = 15.0;
 
+/// 보이는 무대의 폭·높이(자판·패널이 덮은 곳 뺌)와 1배일 때 그림 높이(그림은 무대 위쪽에 붙는다).
+pub type Size = (f64, f64, f64);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Zoom {
     pub s: f64,
@@ -34,17 +37,17 @@ impl Zoom {
         )
     }
 
-    /// 무대 밖 빈 곳이 보이지 않게 가둔다. 바뀌었으면 true.
-    pub fn clamp(&mut self, (w, h): (f64, f64)) -> bool {
+    /// 무대 밖 빈 곳이 보이지 않게 가둔다. 그림이 무대보다 낮으면 위에 붙인다. 바뀌었으면 true.
+    pub fn clamp(&mut self, (w, h, ch): Size) -> bool {
         let old = *self;
         self.s = self.s.clamp(1.0, ZOOM_MAX);
         self.tx = self.tx.clamp((w - w * self.s).min(0.0), 0.0);
-        self.ty = self.ty.clamp((h - h * self.s).min(0.0), 0.0);
+        self.ty = self.ty.clamp((h - ch * self.s).min(0.0), 0.0);
         *self != old
     }
 
     /// 집기: `center` 아래 내용을 손가락에 붙인 채 `factor` 배 하고 `pan` 만큼 옮긴다.
-    pub fn pinch(&mut self, factor: f64, center: (f64, f64), pan: (f64, f64), size: (f64, f64)) {
+    pub fn pinch(&mut self, factor: f64, center: (f64, f64), pan: (f64, f64), size: Size) {
         let s = (self.s * factor).clamp(1.0, ZOOM_MAX);
         let k = s / self.s;
         self.tx = center.0 - (center.0 - self.tx) * k + pan.0;
@@ -54,7 +57,7 @@ impl Zoom {
     }
 
     /// 커서(무대 px)가 가장자리 PAN_EDGE_PCT 안에 들면 화면을 그만큼 민다.
-    pub fn follow(&mut self, p: (f64, f64), (w, h): (f64, f64)) {
+    pub fn follow(&mut self, p: (f64, f64), (w, h, ch): Size) {
         let (mx, my) = (w * PAN_EDGE_PCT / 100.0, h * PAN_EDGE_PCT / 100.0);
         let push = |v: f64, m: f64, len: f64| {
             if v < m {
@@ -67,14 +70,14 @@ impl Zoom {
         };
         self.tx += push(p.0, mx, w);
         self.ty += push(p.1, my, h);
-        self.clamp((w, h));
+        self.clamp((w, h, ch));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SIZE: (f64, f64) = (400.0, 300.0);
+    const SIZE: Size = (400.0, 300.0, 300.0);
 
     #[test]
     fn pinch_keeps_point_under_fingers_and_clamps() {
@@ -125,8 +128,28 @@ mod tests {
             tx: -400.0,
             ty: -300.0,
         };
-        assert!(z.clamp((400.0, 100.0)));
+        assert!(z.clamp((400.0, 100.0, 100.0)));
         assert_eq!((z.tx, z.ty), (-400.0, -100.0));
-        assert!(!z.clamp((400.0, 100.0)));
+        assert!(!z.clamp((400.0, 100.0, 100.0)));
+    }
+
+    /// 세로 폰: 그림(높이 200)이 무대(600) 위쪽에 붙어 있다. 확대해도 아래 빈 곳이 생기게 밀리지 않는다.
+    #[test]
+    fn short_picture_stays_at_top_until_it_overflows() {
+        let mut z = Zoom {
+            s: 2.0,
+            tx: 0.0,
+            ty: -50.0,
+        };
+        z.clamp((400.0, 600.0, 200.0));
+        assert_eq!(z.ty, 0.0);
+        z.s = 4.0;
+        z.ty = -900.0;
+        z.clamp((400.0, 600.0, 200.0));
+        assert_eq!(z.ty, -200.0);
+        // 가로 폰에서 자판이 아래를 덮으면 1배여도 가려진 쪽을 볼 수 있다.
+        let mut z = Zoom::default();
+        z.follow((100.0, 290.0), (700.0, 150.0, 300.0));
+        assert_eq!(z.ty, -150.0);
     }
 }
