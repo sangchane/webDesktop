@@ -2,6 +2,7 @@
 // T9: 시험 브라우저가 뷰어가 되어 이 PC 의 실제 화면(DXGI → H.264)을 받고, 입력 채널로 보낸 입력에 input.applied 가 오는지 본다.
 // 주의: 에이전트는 이 PC 에 진짜 입력을 넣는다 — 시험은 호스트에 효과가 없는 키(HID 0x90, 표에 없음)만 보낸다.
 // 실행: node --test tools/agent.test.mjs  (처음엔 Worker·에이전트를 빌드하느라 몇 분 걸린다)
+// 맥: AGENT_PROFILE=release AGENT_TARGET_DIR=<임시 폴더> 를 앞에 붙인다 — 디버그판은 레티나 화면을 제때 압축하지 못해 비트레이트 줄에서 실패한다.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execSync } from 'node:child_process';
@@ -14,7 +15,9 @@ import { ROOT, HUB, OFFLINE, api, open, until, startStack, stopStack } from './s
 // AGENT_PROFILE=release 면 배포판으로 잰다(지연은 배포판 기준 — 디버그는 인코딩이 몇 배 느리다).
 const PROFILE = process.env.AGENT_PROFILE === 'release' ? 'release' : 'debug';
 const WIN = process.platform === 'win32';
-const EXE = join(ROOT, `target/${PROFILE}/webdesktop-agent${WIN ? '.exe' : ''}`);
+// 맥에서 상주 에이전트가 target/release 로 돌고 있으면 AGENT_TARGET_DIR 로 다른 곳에 빌드한다 — 덮어쓰면 화면 기록 권한이 끊긴다.
+const TARGET = process.env.AGENT_TARGET_DIR ?? join(ROOT, 'target');
+const EXE = join(TARGET, `${PROFILE}/webdesktop-agent${WIN ? '.exe' : ''}`);
 const HOME = mkdtempSync(join(tmpdir(), 'webdesktop-agent-'));
 const running = [];
 // 사용자 에이전트(ASK_PORT 47913)와 겹치지 않게.
@@ -22,7 +25,7 @@ const ASK_PORT = 47923;
 let browser;
 
 before(async () => {
-  execSync(`cargo build -q -p agent${PROFILE === 'release' ? ' --release' : ''}`, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, PATH: `${join(homedir(), '.cargo', 'bin')}${delimiter}${process.env.PATH}` } });
+  execSync(`cargo build -q -p agent${PROFILE === 'release' ? ' --release' : ''}`, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, CARGO_TARGET_DIR: TARGET, PATH: `${join(homedir(), '.cargo', 'bin')}${delimiter}${process.env.PATH}` } });
   await startStack();
 });
 after(async () => {
@@ -104,6 +107,11 @@ test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, �
   v.ws.send(JSON.stringify({ t: 'viewer.hello', viewer_id, proto: 1, now: Date.now() }));
   const s = (await api('/api/sessions', { method: 'POST', body: { device_id: dev.id, viewer_id } })).body;
   assert.ok(s.session_id, JSON.stringify(s));
+  // 중간에 실패하거나 건너뛰어도 뷰어를 닫는다 — 남으면 뒤의 「뷰어 없음」 시험이 따라 실패한다.
+  t.after(() => {
+    v.ws.send(JSON.stringify({ t: 'session.end', session_id: s.session_id, reason: 'viewer_closed' }));
+    v.ws.close();
+  });
 
   browser = await chromium.launch();
   const page = await browser.newPage();
@@ -118,6 +126,7 @@ test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, �
     pc.onicecandidate = (e) =>
       e.candidate?.candidate && window.toHub({ t: 'signal.candidate', session_id: sid, candidate: e.candidate.candidate });
     pc.ontrack = (e) => {
+      window.receiver = e.receiver;
       const el = Object.assign(document.createElement('video'), { muted: true, srcObject: new MediaStream([e.track]) });
       document.body.append(el);
       el.play();
@@ -196,6 +205,14 @@ test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, �
   if (PROFILE === "release") assert.ok(slowest < 400, `input.applied 가장 느림 ${slowest}ms`);
 
   // FR-005 — 같은 PC 안이라 막힘이 없다: 비트레이트가 처음 값 위로 오르고, 아래로 내려가지 않는다(DL-28 — 떨어지면 화면이 흐려진다).
+  // 멈춘 화면은 보낼 것이 없어 안 오른다 — 사용자 화면에 창을 띄우지 않고, 뷰어가 전체 그림을 거듭 청해 전송량을 만든다.
+  await page.evaluate(() => {
+    const code = `onrtctransform = ({ transformer: x }) => {
+      x.readable.pipeTo(x.writable);
+      setInterval(() => x.sendKeyFrameRequest().catch(() => {}), 100);
+    }`;
+    window.receiver.transform = new RTCRtpScriptTransform(new Worker(URL.createObjectURL(new Blob([code]))));
+  });
   const rates = await waitFor('비트레이트가 오름', () => {
     const r = agentLog().split('\n').filter((l) => l.includes('"video.bitrate"')).map((l) => JSON.parse(l).fields.kbps);
     return r.some((k) => k > 4000) && r;
@@ -203,8 +220,6 @@ test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, �
   console.log(`비트레이트 ${rates.join(' → ')}kbps`);
   assert.ok(Math.min(...rates) >= 4000, `내려감: ${rates}`);
 
-  v.ws.send(JSON.stringify({ t: 'session.end', session_id: s.session_id, reason: 'viewer_closed' }));
-  v.ws.close();
   console.log(`실제 화면 ${video.w}x${video.h} ${video.codec}, input.applied 가장 느림 ${slowest}ms`);
 });
 

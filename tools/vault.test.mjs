@@ -199,6 +199,8 @@ test('두 곳에서 고침: 창을 연 뒤 PC 가 고친 칸과 메모가 남는
   await desk.getByRole('button', { name: '변경 저장' }).click();
   await until(async () => (await item('old')).core === '폰이 쓴 요점', '요점');
   assert.equal((await item('old')).sum, 'PC가 쓴 요약');
+  // 허브에 저장된 뒤에도 창은 답이 와야 닫힌다 — 떠 있는 동안 뒤의 칸은 입력을 받지 않는다.
+  await desk.getByRole('dialog').waitFor({ state: 'hidden' });
   await det.getByLabel('메모').fill('폰 메모');
   await det.getByLabel('메모').blur();
   await until(async () => (await item('old')).memo === 'PC 메모\n폰 메모', '메모 둘 다');
