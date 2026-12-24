@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { chromium } from 'playwright';
@@ -94,6 +94,39 @@ test('넣기: 링크와 캡처가 받은 것에 남고, 고치고 지우고 되�
   await until(async () => !(await vault()).inbox[0].deleted, '받은 것 되돌리기');
 });
 
+test('정리 도구: 받은 것을 꺼내고, 실패한 까닭과 정리한 수가 화면에 보인다', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'webdesktop-research-'));
+  writeFileSync(join(dir, 'history.jsonl'), '');
+  const track = async (...a) => (await promisify(execFile)('uv', ['run', '-q', '--no-project', 'python', '-B', join(ROOT, 'tools/research/track.py'), ...a], { env: { ...process.env, VAULT_URL: HUB, VAULT_TOKEN, RESEARCH_DIR: dir, CLAUDE_CONFIG_DIR: dir } })).stdout;
+  const [{ id }] = (await vault()).inbox;
+  assert.match(await track('inbox'), new RegExp(`\\[${id}\\][\\s\\S]*받은 것 1개`));
+  assert.ok(readFileSync(join(dir, '받은것', id, '1.png')).equals(PNG));
+  await track('fail', id, '비공개 게시물이라 읽지 못했습니다');
+  await track('sync');
+  assert.equal((await vault()).run.end, 0, '맞추기만으로 정리가 끝나지 않는다');
+  await track('end');
+  assert.ok((await vault()).run.end > 0);
+  await phone.reload();
+  await phone.locator('#run').getByText('0개 정리함, 1개 실패').waitFor();
+  await phone.getByText('받은 것 1개').tap();
+  await phone.getByText('비공개 게시물이라').waitFor();
+  await snap(phone, 'run-phone');
+  // 글을 고치면 옛 까닭은 지운다.
+  await phone.locator('#inbox').getByRole('button', { name: '고치기' }).tap();
+  await phone.getByRole('dialog').getByRole('textbox').fill('https://www.instagram.com/p/new/');
+  await phone.getByRole('button', { name: '변경 저장' }).tap();
+  await until(async () => (await vault()).inbox[0].err === '', '까닭 지우기');
+  await assert.rejects(track('done', id), '본 뒤에 바뀐 글은 빼지 않는다');
+  await track('inbox');
+  await track('done', id);
+  await assert.rejects(track('done', id), '두 번 세지 않는다');
+  await track('end');
+  assert.equal((await vault()).run.done, 1);
+  await phone.reload();
+  await phone.locator('#run').getByText('1개 정리함').waitFor();
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test('목록: 카테고리 개수, 찾기, 필터, 상태 바꾸기와 되돌리기', async () => {
   for (const { id, ...i } of ITEMS) assert.equal((await api(`/api/vault/item/${id}`, { method: 'PATCH', body: i })).status, 200, id);
   assert.equal((await api('/api/vault/meta/all', { method: 'PATCH', body: { ...cmp, by: 'Thoughtworks' } })).status, 200);
@@ -177,8 +210,8 @@ test('지우기: 목록에서 빠지고, 지운 것에서 되돌린다', async (
   await until(async () => (await item('old')).deleted, '지우기');
   assert.equal(await desk.locator('.row').count(), 4);
   await desk.reload();
-  await desk.getByText('지운 것 1개').click();
-  await desk.locator('#trash').getByRole('button', { name: '되돌리기' }).click();
+  await desk.getByText('지운 것 2개').click(); // 정리 도구가 뺀 링크와 함께
+  await desk.locator('#trash li').filter({ hasText: '문서를 글로' }).getByRole('button', { name: '되돌리기' }).click();
   await until(async () => !(await item('old')).deleted, '되돌리기');
   await until(async () => (await desk.locator('.row').count()) === 5, '다시 다섯 줄');
 });
@@ -236,7 +269,7 @@ test('연결·날짜별·효과: 폰과 넓은 화면', async () => {
 
 test('ui-check: 보관함 화면', { skip: !UI_CHECK && 'ui-check 없음' }, async () => {
   const run = promisify(execFile);
-  const pages = [['empty', '390'], ['list', '1440,390,320'], ['map-phone', '390'], ['map', '1440'], ['day-phone', '390'], ['detail-phone', '390,320'], ['fx-phone', '390,320'], ['fx', '1440'], ['edit', '1440']];
+  const pages = [['empty', '390'], ['run-phone', '390,320'], ['list', '1440,390,320'], ['map-phone', '390'], ['map', '1440'], ['day-phone', '390'], ['detail-phone', '390,320'], ['fx-phone', '390,320'], ['fx', '1440'], ['edit', '1440']];
   const bad = [];
   // 셋씩 — 브라우저 아홉 개를 한꺼번에 띄우지 않는다.
   for (let k = 0; k < pages.length; k += 3) {

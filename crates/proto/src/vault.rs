@@ -7,6 +7,8 @@ use serde_json::Value;
 pub const VAULT_PIC_MAX: usize = 10 * 1024 * 1024;
 pub const VAULT_PICS_MAX: u8 = 10;
 pub const VAULT_KEEP_DAYS: i64 = 30;
+/// 끝났다는 말이 이만큼 없으면 정리가 도중에 멈춘 것으로 본다(분).
+pub const VAULT_RUN_STALE_MIN: i64 = 60;
 pub const VAULT_CATS: u8 = 7;
 pub const VAULT_STATES: u8 = 4;
 const LINE_MAX: usize = 200;
@@ -127,8 +129,32 @@ pub struct VaultInbox {
     pub at: i64,
     #[serde(default)]
     pub pics: u8,
+    /// 정리하지 못한 까닭 — PC 가 적고, 글을 고치면 지운다.
+    #[serde(default)]
+    pub err: String,
     #[serde(default)]
     pub deleted: bool,
+}
+
+/// 가장 최근의 정리 — PC 가 적는다. 시각은 ms.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub start: i64,
+    /// 마지막으로 하나를 마치거나 실패한 때 — 오래 걸리는 정리를 멈춘 것으로 보지 않게.
+    pub last: i64,
+    /// 0 이면 아직 안 끝남.
+    #[serde(default)]
+    pub end: i64,
+    /// 받은 것에서 정리해 뺀 수.
+    #[serde(default)]
+    pub done: u32,
+}
+
+impl Run {
+    /// 끝나지 않은 채 VAULT_RUN_STALE_MIN 동안 나아간 것이 없나.
+    pub fn stuck(&self, now_ms: i64) -> bool {
+        self.end == 0 && now_ms - self.last >= VAULT_RUN_STALE_MIN * 60_000
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -138,6 +164,8 @@ pub struct Vault {
     /// 새 기술을 고르는 방법 전체의 비교.
     #[serde(default)]
     pub all: Option<Compare>,
+    #[serde(default)]
+    pub run: Option<Run>,
 }
 
 fn line(s: &str) -> bool {
@@ -244,8 +272,17 @@ impl Validate for VaultInbox {
         check(
             id_ok(&self.id)
                 && text(&self.text)
+                && text(&self.err)
                 && (!self.text.trim().is_empty() || self.pics > 0)
                 && self.pics <= VAULT_PICS_MAX,
+        )
+    }
+}
+
+impl Validate for Run {
+    fn validate(&self) -> Result<(), ErrorType> {
+        check(
+            self.start > 0 && self.last >= self.start && (self.end == 0 || self.end >= self.start),
         )
     }
 }
@@ -317,6 +354,23 @@ mod tests {
             "2026/12/24",
         ] {
             assert_eq!(days(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn run_ends_after_start_and_gets_stuck() {
+        let run: Run = merge(json!({}), json!({ "start": 500, "last": 1000 })).unwrap();
+        let late = 1000 + VAULT_RUN_STALE_MIN * 60_000;
+        assert!(!run.stuck(late - 1) && run.stuck(late));
+        let old = serde_json::to_value(&run).unwrap();
+        let end: Run = merge(old.clone(), json!({ "end": 2000, "done": 3 })).unwrap();
+        assert!(!end.stuck(late) && end.done == 3);
+        for bad in [
+            json!({ "end": 499 }),
+            json!({ "done": -1 }),
+            json!({ "start": 0 }),
+        ] {
+            assert!(merge::<Run>(old.clone(), bad.clone()).is_err(), "{bad}");
         }
     }
 

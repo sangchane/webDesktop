@@ -65,6 +65,12 @@
   .fold li p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fold li a { color: inherit; }
   .fold li .th { flex: none; width: 44px; height: 44px; border-radius: 8px; }
+  .fold li p.why { color: var(--stop); font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
+  .fold .how { padding: 0 16px 12px; color: var(--mut); font-size: 14px; }
+  .run { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--mut); font-size: 14px; }
+  .run .ic { flex: none; }
+  .run.warn { color: var(--ink); }
+  .run.warn .ic { color: var(--stop); }
   .fold.gone { margin-top: 32px; }
   .ico { display: grid; place-items: center; flex: none; width: 44px; height: 44px; }
 

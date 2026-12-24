@@ -10,7 +10,7 @@ use crate::ui::{ic, icon, toast, toast_act};
 use crate::{api, AppState, Load, Screen};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use proto::vault::{merge, Vault, VaultInbox, VaultItem, VAULT_KEEP_DAYS};
+use proto::vault::{merge, Run, Vault, VaultInbox, VaultItem, VAULT_KEEP_DAYS};
 use proto::{ErrorType, Validate};
 use query::{Query, Skip};
 use serde::{de::DeserializeOwned, Serialize};
@@ -553,6 +553,39 @@ fn Map(v: V, #[prop(into)] items: Signal<Vec<VaultItem>>) -> impl IntoView {
     }
 }
 
+/// 마지막 정리를 한 줄로 — (걱정할 일인가, 글).
+fn run_text(run: &Run, failed: usize, now_ms: f64) -> (bool, String) {
+    let ago = |at: i64| crate::list::ago(now_ms - at as f64);
+    let mut t = if run.stuck(now_ms as i64) {
+        format!("{}에 시작한 정리가 끝나지 않았습니다", ago(run.start))
+    } else if run.end == 0 {
+        format!("정리하는 중, {}개 마침", run.done)
+    } else if run.done == 0 && failed == 0 {
+        format!("마지막 정리 {}, 새로 정리한 것 없음", ago(run.end))
+    } else {
+        format!("마지막 정리 {}, {}개 정리함", ago(run.end), run.done)
+    };
+    if failed > 0 {
+        t += &format!(", {failed}개 실패");
+    }
+    (failed > 0 || run.stuck(now_ms as i64), t)
+}
+
+fn status(v: V) -> impl IntoView {
+    move || {
+        let failed = v.data.with(|d| {
+            let bad = d.inbox.iter().filter(|i| !i.deleted && !i.err.is_empty());
+            bad.count()
+        });
+        let run = v.data.with(|d| d.run.clone())?;
+        let (warn, text) = run_text(&run, failed, js_sys::Date::now());
+        let pic = if warn { icon::WARN } else { icon::CLOCK };
+        (v.tab.get() == Tab::List).then(|| {
+            view! { <p class="run" class:warn=warn id="run">{ic(pic, 20)}<span>{text}</span></p> }
+        })
+    }
+}
+
 fn inbox(v: V) -> impl IntoView {
     let rows = Memo::new(move |_| {
         v.data.with(|d| {
@@ -579,6 +612,7 @@ fn inbox(v: V) -> impl IntoView {
                 {(i.pics > 0).then(|| view! { <img class="th" src=format!("/api/vault/pic/inbox/{}/0", i.id) alt="" loading="lazy"/> })}
                 <div>
                     <p>{match link { Some(l) => view! { <a href=l target="_blank" rel="noopener">{what}</a> }.into_any(), None => what.into_any() }}</p>
+                    {(!i.err.is_empty()).then(|| view! { <p class="why">{format!("정리 못 함: {}", i.err)}</p> })}
                     <span class="m">{ago}</span>
                 </div>
                 <button class="ico" aria-label="고치기" on:click=move |_| v.sheet.set(Some(Sheet::Inbox(id.clone())))>{ic(icon::PEN, 20)}</button>
@@ -589,7 +623,8 @@ fn inbox(v: V) -> impl IntoView {
     move || {
         some.get().then(|| view! {
             <details class="fold" id="inbox">
-                <summary>{ic(icon::INBOX, 20)}<b>{move || format!("받은 것 {}개", rows.with(Vec::len))}</b><span class="m">"분석 기다림"</span>{ic(icon::CHEV, 20)}</summary>
+                <summary>{ic(icon::INBOX, 20)}<b>{move || format!("받은 것 {}개", rows.with(Vec::len))}</b><span class="m">"정리 기다림"</span>{ic(icon::CHEV, 20)}</summary>
+                <p class="how">"PC의 WebDesktop 폴더에서 Claude에게 「받은 것 정리해」라고 하면 목록으로 옮깁니다."</p>
                 <ul>{move || rows.get().into_iter().map(one).collect_view()}</ul>
             </details>
         })
@@ -754,6 +789,7 @@ pub fn VaultScreen() -> impl IntoView {
                         <button class="clr" on:click=move |_| v.query.update(Query::clear)>"모두 지우기"</button>
                     </div>
                 })}
+                {status(v)}
                 {inbox(v)}
                 <div class="res" hidden=move || !not_fx()>
                     <p class="m num" role="status">{move || match v.tab.get() {
@@ -791,5 +827,50 @@ pub fn Nav(vault: bool) -> impl IntoView {
             <button aria-current=(!vault).then_some("page") on:click=move |_| if vault { go(Screen::List, "") }>{ic(icon::DESK, 24)}"컴퓨터"</button>
             <button aria-current=vault.then_some("page") on:click=move |_| if !vault { go(Screen::Vault, "#vault") }>{ic(icon::BOX, 24)}"보관함"</button>
         </nav>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_text_says_what_happened() {
+        let h = 3_600_000;
+        let run = |end, done| Run {
+            start: h,
+            last: h,
+            end,
+            done,
+        };
+        let now = (4 * h) as f64;
+        for (r, failed, want) in [
+            (
+                run(2 * h, 3),
+                0,
+                (false, "마지막 정리 2시간 전, 3개 정리함"),
+            ),
+            (
+                run(2 * h, 0),
+                0,
+                (false, "마지막 정리 2시간 전, 새로 정리한 것 없음"),
+            ),
+            (
+                run(2 * h, 0),
+                1,
+                (true, "마지막 정리 2시간 전, 0개 정리함, 1개 실패"),
+            ),
+            (
+                run(0, 1),
+                0,
+                (true, "3시간 전에 시작한 정리가 끝나지 않았습니다"),
+            ),
+        ] {
+            assert_eq!(run_text(&r, failed, now), (want.0, want.1.to_owned()));
+        }
+        assert_eq!(
+            run_text(&run(0, 1), 0, (h + 1) as f64).1,
+            "정리하는 중, 1개 마침"
+        );
     }
 }

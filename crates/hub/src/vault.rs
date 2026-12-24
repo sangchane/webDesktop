@@ -1,7 +1,7 @@
 //! 보관함(FR-025) 입구 — 목록·부분 고치기·사진. 웹앱은 /api/vault(Access), PC 의 정리 도구는 /agent/vault(열쇠)로 같은 길을 쓴다.
 use crate::entry::{internal, log, Hub};
 use proto::vault::{
-    image_type, merge, Compare, Vault, VaultInbox, VaultItem, VAULT_KEEP_DAYS, VAULT_PICS_MAX,
+    image_type, merge, Compare, Run, Vault, VaultInbox, VaultItem, VAULT_KEEP_DAYS, VAULT_PICS_MAX,
     VAULT_PIC_MAX,
 };
 use proto::{id_ok, ErrorType, WS_MSG_MAX_BYTES};
@@ -38,6 +38,10 @@ fn apply(kind: &str, id: &str, old: Option<&str>, patch: &str) -> Res<(Value, bo
         }
         "meta" if id == "all" => {
             let v: Compare = merge(old, patch)?;
+            (serde_json::to_value(&v), false)
+        }
+        "meta" if id == "run" => {
+            let v: Run = merge(old, patch)?;
             (serde_json::to_value(&v), false)
         }
         _ => return Err(ErrorType::NotFound),
@@ -150,9 +154,10 @@ impl Hub {
         let mut out = Vault::default();
         for r in self.store.vault_all().map_err(internal)? {
             let bad = |e: serde_json::Error| internal(e.to_string().into());
-            match r.kind.as_str() {
-                "item" => out.items.push(serde_json::from_str(&r.data).map_err(bad)?),
-                "inbox" => out.inbox.push(serde_json::from_str(&r.data).map_err(bad)?),
+            match (r.kind.as_str(), r.id.as_str()) {
+                ("item", _) => out.items.push(serde_json::from_str(&r.data).map_err(bad)?),
+                ("inbox", _) => out.inbox.push(serde_json::from_str(&r.data).map_err(bad)?),
+                (_, "run") => out.run = Some(serde_json::from_str(&r.data).map_err(bad)?),
                 _ => out.all = Some(serde_json::from_str(&r.data).map_err(bad)?),
             }
         }

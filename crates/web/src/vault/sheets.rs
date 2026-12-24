@@ -228,7 +228,7 @@ fn edit_inbox(v: V, id: String) -> impl IntoView {
         err.set(None);
         busy.set(true);
         let at = Sheet::Inbox(id.clone());
-        let p = json!({ "text": text.get_untracked().trim() });
+        let p = json!({ "text": text.get_untracked().trim(), "err": "" });
         v.save("inbox", id.clone(), p, move |r| {
             busy.set(false);
             v.finish(&at, err, "고쳤습니다", r);

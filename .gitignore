@@ -7,3 +7,4 @@ dist/
 *.key
 .playwright-mcp/
 .dev.vars
+__pycache__/

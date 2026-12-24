@@ -194,6 +194,7 @@ P1 스토리(US-1·US-2)만으로 MVP 가 성립한다.
 | VAULT_PIC_MAX | 10 | MB | 설계 결정 DL-26 (폰 캡처 한 장 1~5MB) |
 | VAULT_PICS_MAX | 10 | 장 | 설계 결정 DL-26 (한 번에 넣는 캡처) |
 | VAULT_KEEP_DAYS | 30 | 일 | 설계 결정 DL-26 (지운 것을 되돌릴 수 있는 날) |
+| VAULT_RUN_STALE_MIN | 60 | 분 (나아간 것도 끝났다는 말도 없으면 정리가 멈춘 것으로 봄, `tools/research/track.py` 도 같은 값) | 설계 결정 DL-27 |
 | SHOT_WIDTH | 640 | px (폰에 남기는 마지막 화면 그림의 너비, `web/src/shot.rs`) | 설계 결정 DL-25 |
 
 ## 미결정

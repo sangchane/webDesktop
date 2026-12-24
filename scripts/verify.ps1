@@ -7,7 +7,9 @@ $steps = @(
   @{ name = 'clippy-native';cmd = { cargo clippy -q -p proto -p hub -p web -p agent --all-targets -- -D warnings } },
   @{ name = 'clippy-hub';   cmd = { cargo clippy -q -p hub -p app -p web --target wasm32-unknown-unknown -- -D warnings } },
   @{ name = 'test';         cmd = { cargo test -q -p proto -p hub -p web -p agent } },
-  @{ name = 'deny';         cmd = { cargo deny --log-level error check licenses bans } }
+  @{ name = 'deny';         cmd = { cargo deny --log-level error check licenses bans } },
+  @{ name = 'research-lint'; cmd = { uvx -q ruff@0.14.0 check -q --no-cache --select E9,F tools/research } },
+  @{ name = 'research-test'; cmd = { uv run -q --no-project python -B -m unittest discover -s tools/research } }
 )
 foreach ($s in $steps) {
   & $s.cmd
