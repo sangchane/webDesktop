@@ -78,3 +78,4 @@
 - 2·3번은 사용자 손을 기다린다: 다시 빌드한 에이전트를 macOS 가 막는다(`capture.open_failed` … `The user declined TCCs`). 이때 `macos.permissions` 는 `screen:true` 로 찍히니 믿지 않는다. 시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음·손쉬운 사용에서 `webdesktop-agent` 를 빼고 다시 넣은 뒤 2번, 3번. **그 전에 에이전트를 다시 켜거나 재부팅하면 맥 화면이 안 온다**(도는 것은 옛 판).
 - 단위 시험 `mouse_move_reaches_macos` 는 진짜 포인터를 움직인다 — 사용자가 쓰는 맥에서는 `-- --skip mouse_move_reaches_macos`.
 - 권한이 없어 「실제 화면」 시험을 건너뛰면 뷰어 연결이 남아 뒤의 「권한 요청」 시험이 110초 기다린 뒤 실패한다(따라오는 실패).
+- 다시 빌드한 뒤 `launchctl kickstart -k` 는 안 된다: launchd 가 옛 서명을 기억해 `OS_REASON_CODESIGNING` 으로 끈다(`needs LWCR update`). `launchctl bootout gui/$(id -u)/com.webdesktop.agent` → `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.webdesktop.agent.plist`. 2026-12-24 새 판을 이렇게 켰다 — 허브에는 붙었고, `macos.permissions` 가 `screen:false input:false` 라 사용자가 두 권한을 켜면 같은 두 명령으로 다시 켠다.
