@@ -5,7 +5,9 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
-use objc2_core_graphics::{CGDisplayBounds, CGMainDisplayID};
+use objc2_core_graphics::{
+    CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGMainDisplayID,
+};
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{
     kCVPixelFormatType_32BGRA, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
@@ -141,14 +143,52 @@ pub struct Capturer {
     stream: Retained<SCStream>,
     sink: Retained<Sink>,
     slot: Arc<Mutex<Slot>>,
-    /// 만들 때의 기본 모니터와 크기(점) — 바뀌면 SCK 는 멈추지 않고 옛 크기로 보내므로 직접 알아채 다시 만든다.
-    display: (u32, f64, f64),
+    /// 만들 때의 기본 모니터 — 바뀌면 SCK 는 멈추지 않고 옛 크기로 보내므로 직접 알아채 다시 만든다.
+    display: Display,
 }
 
-fn main_display() -> (u32, f64, f64) {
+/// 기본 모니터의 번호와 크기. 점은 같고 배율만 바뀌는 때도 있어 픽셀도 본다.
+#[derive(Clone, Copy, PartialEq)]
+struct Display {
+    id: u32,
+    points: (usize, usize),
+    pixels: (usize, usize),
+}
+
+fn main_display() -> Display {
     let id = CGMainDisplayID();
     let b = CGDisplayBounds(id);
-    (id, b.size.width, b.size.height)
+    let mode = CGDisplayCopyDisplayMode(id);
+    Display {
+        id,
+        points: (b.size.width as usize, b.size.height as usize),
+        pixels: (
+            CGDisplayMode::pixel_width(mode.as_deref()),
+            CGDisplayMode::pixel_height(mode.as_deref()),
+        ),
+    }
+}
+
+/// 레티나를 받을 때 긴 변 상한. openh264(CPU)로 2560×1664 는 한 장 34~43ms 라 30장/초(33ms)를 넘고, 1920×1248 은 21~25ms(M2, DL-29).
+/// shortcut: CPU 인코딩에 맞춘 값 — VideoToolbox 를 넣으면 VIDEO_MAX_EDGE 로 올린다.
+const MAC_RETINA_MAX_EDGE: usize = 1920;
+
+/// SCK 에 달라고 할 크기 — 레티나는 점보다 촘촘하게, 상한까지 SCK 가 부드럽게 줄이게 한다
+/// (`out_size` 는 점을 건너뛰며 정수배로 줄여 글자가 거칠어진다). 레티나가 아니면 점 크기 그대로.
+fn capture_size(points: (usize, usize), pixels: (usize, usize)) -> (usize, usize) {
+    let long = pixels.0.max(pixels.1);
+    if long <= points.0.max(points.1) {
+        return points;
+    }
+    let edge = long.min(MAC_RETINA_MAX_EDGE);
+    let fit = |v: usize| (v * edge / long) & !1;
+    let (w, h) = (fit(pixels.0), fit(pixels.1));
+    // 점 크기가 이미 상한보다 크면(5K 모니터) 지금처럼 점 크기로.
+    if w < points.0 {
+        points
+    } else {
+        (w, h)
+    }
 }
 
 impl Capturer {
@@ -166,11 +206,11 @@ impl Capturer {
             .map_err(|_| "화면 목록 응답 없음".to_string())?
             .0
             .map_err(|e| format!("화면 기록 권한이 없거나 화면 목록 실패: {e}"))?;
-        let main = CGMainDisplayID();
+        let main = main_display();
         // SAFETY: SCK 객체 읽기.
         let display = unsafe { content.displays() }
             .iter()
-            .find(|d| unsafe { d.displayID() } == main)
+            .find(|d| unsafe { d.displayID() } == main.id)
             .ok_or("기본 모니터를 찾지 못함")?;
         let slot = Arc::new(Mutex::new(Slot::default()));
         let sink = Sink::new(slot.clone());
@@ -182,9 +222,9 @@ impl Capturer {
                 &NSArray::new(),
             );
             let cfg = SCStreamConfiguration::new();
-            // shortcut: 점(point) 크기로 받는다 — 레티나 원래 크기도 VIDEO_MAX_EDGE 로 줄어 같아진다. 5K 외장 모니터 글자가 거칠면 픽셀 크기로.
-            cfg.setWidth(display.width() as usize);
-            cfg.setHeight(display.height() as usize);
+            let (w, h) = capture_size(main.points, main.pixels);
+            cfg.setWidth(w);
+            cfg.setHeight(h);
             cfg.setMinimumFrameInterval(CMTime::new(1, VIDEO_FPS as i32));
             cfg.setPixelFormat(kCVPixelFormatType_32BGRA);
             cfg.setShowsCursor(false);
@@ -214,7 +254,7 @@ impl Capturer {
             stream,
             sink,
             slot,
-            display: main_display(),
+            display: main,
         };
         // 실패·시한 넘김이면 me 의 Drop 이 멈춘다(늦게 시작돼 녹화 표시가 남지 않게).
         rx.recv_timeout(SCK_WAIT)
@@ -252,6 +292,15 @@ impl Drop for Capturer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retina_is_captured_near_pixel_size() {
+        assert_eq!(capture_size((1470, 956), (2940, 1912)), (1920, 1248)); // 맥북 에어 내장
+        assert_eq!(capture_size((1280, 832), (2560, 1664)), (1920, 1248));
+        assert_eq!(capture_size((1920, 1080), (1920, 1080)), (1920, 1080)); // 레티나 아님
+        assert_eq!(capture_size((2560, 1440), (5120, 2880)), (2560, 1440)); // 5K — 점 크기가 상한 위
+        assert_eq!(capture_size((1470, 956), (0, 0)), (1470, 956)); // 모드를 못 읽음
+    }
 
     /// 실제 화면을 연다 — 화면 기록 권한과 켜진 모니터가 필요해 기본은 건너뛴다(`cargo test -- --ignored`).
     #[test]

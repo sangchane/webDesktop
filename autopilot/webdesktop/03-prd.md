@@ -140,6 +140,7 @@ P1 스토리(US-1·US-2)만으로 MVP 가 성립한다.
 | ACCESS_LOG_DAYS | 90 | 일 | 설계 결정 DL-7 |
 | ACCESS_LOG_PAGE | 50 | 줄(E-09 한 번에 돌려주는 접속 기록 수) | 설계 결정 DL-21 |
 | VIDEO_MAX_EDGE | 2560 | px | 설계 결정 DL-7 (B13) |
+| MAC_RETINA_MAX_EDGE | 1920 | px(맥 레티나 캡처의 긴 변 — CPU 인코딩 동안) | 설계 결정 DL-29 |
 | H264_MAX_LEVEL | 5.1 | H.264 레벨 | 설계 결정 DL-7 (B13) |
 | SAVER_BITRATE_KBPS | 1000 | kbps | 설계 결정 DL-7 (R9) |
 | VIDEO_FPS | 30 | 프레임/초(에이전트 캡처·인코딩 상한) | 설계 결정 DL-20 |

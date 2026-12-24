@@ -265,10 +265,12 @@
       .hint { right: var(--rail); left: calc(8px + var(--l)); gap: 12px; } .hint ul { grid-template-columns: repeat(6, 92px); }
       .mid { gap: 10px; } .mid .tile { width: 64px !important; height: 64px !important; }
     }
-    /* PC 브라우저 — 목록·화면·패널 세 칸, 원격 화면 도구는 한 줄. */
+    /* PC 브라우저 — 왼쪽 기기 목록, 오른쪽에 창 높이만큼 큰 화면 그림과 그 아래 한 덩어리 패널. */
     @media (min-width: 1000px) {
-      .home { grid-template-columns: 264px minmax(0, 1fr) 328px; max-width: 1400px; gap: 16px; padding: 32px; }
-      .devs { grid-template-columns: minmax(0, 1fr) 44px; align-content: start; gap: 20px 8px; }
+      .home { grid-template-columns: 208px minmax(0, 1fr); max-width: 2000px; margin: 0; gap: 16px 32px; padding: 32px; }
+      /* 그림 높이 = 창 높이 − 여백 64 − 이름 줄 68 − 사이 16 − 패널 136 — 스크롤 없이 한 화면에. 넘치는 아래쪽은 잘린다. */
+      .pic, .skeleton { aspect-ratio: auto; height: clamp(236px, 100dvh - 284px, 45vw); }
+      .devs { grid-row: 1 / 3; grid-template-columns: minmax(0, 1fr) 44px; align-content: start; gap: 20px 8px; }
       .devs h1 { position: static; width: auto; height: auto; clip-path: none; align-self: center; }
       .devs ul { grid-row: 2; grid-column: 1 / -1; flex-direction: column; }
       .devs li { flex: none; }
@@ -276,13 +278,42 @@
       .nm { justify-items: start; } .nm b { font-size: 16px; } .nm .s { font-size: 14px; }
       .add { height: 44px; background: var(--s1); border-radius: 14px; color: var(--ink); }
       .foot { min-height: 68px; padding-inline: 20px; }
+      .side .panel { grid-template-columns: minmax(0, 3fr) minmax(0, 4fr); }
+      .side .g4 { grid-column: 1 / -1; grid-template-columns: repeat(8, minmax(0, 1fr)); }
     }
+    @media (min-width: 1000px) and (max-width: 1200px) { .home { grid-template-columns: 176px minmax(0, 1fr); column-gap: 20px; } }
+    /* 큰 터치 화면(iPad) — 도구는 손이 닿는 아래 한 줄. */
     @media (min-width: 1000px) and (min-height: 561px) {
       .remote { grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr) minmax(0, 1fr); }
       .top { grid-column: 1 / -1; } .stage { grid-area: 2 / 1 / 4 / 3; } .over { grid-area: 2 / 1 / 3 / 3; } .sheet { grid-area: 3 / 1 / 4 / 3; justify-self: end; width: 440px; border-radius: 16px 0 0 0; }
       .mods { grid-area: 4 / 1; margin: 0; padding-top: 8px; justify-self: end; max-width: 520px; }
       .dock { grid-area: 4 / 2; margin: 0; max-width: 520px; }
       .dk { flex-direction: row; gap: 8px; }
+    }
+    /* 마우스를 쓰는 PC — 도구를 위 막대 한 줄에 모아 PC 화면을 가장 크게. 판은 도구 아래로 열린다. 누르는 것은 36px(마우스). */
+    @media (min-width: 1000px) and (min-height: 561px) and (hover: hover) and (pointer: fine) {
+      .remote { grid-template: 48px minmax(0, 1fr) / minmax(0, 1fr) auto auto auto; }
+      .remote::before { content: ""; grid-area: 1 / 1 / 2 / -1; background: var(--os-dim); box-shadow: inset 0 2px 0 var(--os); }
+      .top { display: contents; }
+      .who { grid-area: 1 / 1; padding-left: 12px; } .who .tile { width: 32px !important; height: 32px !important; }
+      .mods { grid-area: 1 / 2; align-self: center; width: auto; max-width: none; gap: 4px; padding: 0; }
+      .key, .mac .key:nth-child(5) { flex: none; min-width: 48px; height: 36px; padding: 0 10px; font-size: 12px; }
+      .mac .key:has(.mk) { flex-direction: row; gap: 4px; } .mk { font-size: 14px; }
+      .dock { grid-area: 1 / 3; align-self: center; width: auto; max-width: none; gap: 4px; padding: 0 12px; }
+      .dk { flex: none; height: 36px; padding: 0 10px; gap: 6px; border-radius: 10px; } .dk svg { width: 20px; height: 20px; }
+      .dk.on, .remote:has(.menu:popover-open) .dk:last-child { background: var(--s2); box-shadow: none; }
+      .end { grid-area: 1 / 4; align-self: center; height: 36px; margin-right: 12px; border-radius: 10px; font-size: 14px; }
+      .stage, .over { grid-area: 2 / 1 / 3 / -1; }
+      .sheet { grid-area: 2 / 1 / 3 / -1; align-self: start; justify-self: end; width: 440px; max-height: calc(100% - 16px); overflow: auto; margin: 8px 12px; border-radius: 16px; box-shadow: 0 0 0 1px var(--line), 0 8px 32px rgb(0 0 0 / .5); }
+      .menu { inset: 56px 12px auto auto; }
+    }
+    /* 「더 보기」에는 손가락 조작 설정만 있다 — 터치가 없는 PC 에서는 뺀다. */
+    @media not all and (any-pointer: coarse) { .dock [popovertarget] { display: none; } }
+    @media (hover: hover) {
+      .dev:not(.on):hover, .pk:enabled:hover, .add:hover, .secondary:hover, .os-pick:not([aria-disabled]):hover { background: var(--s2); }
+      .sound .pk:enabled:hover { background: var(--s2); border-radius: 14px; }
+      .open:enabled:hover, .band:hover, .end:hover, .primary:hover, .key:hover, .hk:hover, .vk:hover, .item:hover { filter: brightness(1.12); }
+      .dk:hover, .vnav button:hover, .link:hover { color: var(--ink); }
     }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   </style>

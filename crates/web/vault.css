@@ -199,7 +199,9 @@
 }
 @media (min-width: 1000px) {
   .home { padding-bottom: 32px; }
-  .vnav { left: 32px; right: auto; bottom: 20px; width: 208px; padding: 0; border: 1px solid var(--line); border-radius: 14px; } .vnav button { height: 56px; }
+  .vnav { left: 32px; right: auto; bottom: 32px; width: 208px; padding: 0; border: 1px solid var(--line); border-radius: 14px; } .vnav button { height: 56px; }
+  /* 보관함은 1440px 에서 가운데로 모인다 — 단추도 그 왼쪽 칸에 맞춘다. */
+  .vnav.v { left: max(32px, 50vw - 688px); }
   :root:has(.vnav):not(:has(.card)) .toast-at { bottom: 24px; }
 }
 @media (min-width: 1000px) and (max-width: 1200px) { .vnav { width: 176px; } }

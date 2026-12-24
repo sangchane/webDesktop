@@ -159,6 +159,10 @@ test('새 PC 가 붙으면 목록으로 돌아가 「켜짐」', async () => {
   await desk.locator(`[data-device="${deviceId}"]`).getByText('Windows').waitFor();
   assert.ok(await desk.locator(`[data-open="${deviceId}"]`).isEnabled(), '화면 열기를 누를 수 있다');
   await snapshot(desk, 'list');
+  // PC 첫 화면은 스크롤 없이 한 화면에 — 큰 그림 아래 패널까지 보인다.
+  const panel = await desk.locator('.panel').boundingBox();
+  assert.ok(panel.y + panel.height <= 900, `패널이 창 아래로 넘침: ${JSON.stringify(panel)}`);
+  await desk.screenshot({ path: join(OUT, 'home-1440.png') });
 });
 
 test('기기를 누르면 영상이 나오고 첫 프레임·경로를 허브로 보낸다', async () => {
@@ -169,6 +173,24 @@ test('기기를 누르면 영상이 나오고 첫 프레임·경로를 허브로
   const s = await eventually(() => stats.find((m) => m.click_to_first_frame_ms > 0 && m.path === 'direct'), '계측');
   assert.equal(s.session_id, sessionOf(0));
   console.log(`첫 프레임 ${s.click_to_first_frame_ms}ms (로컬)`);
+  // 마우스 PC: 도구는 위 막대 한 줄뿐이고 나머지는 모두 PC 화면. 손가락 설정뿐인 「더 보기」는 없다.
+  const stage = await desk.locator('.stage').boundingBox();
+  assert.deepEqual([stage.y, stage.height, stage.width], [48, 852, 1440]);
+  assert.ok(!(await dock(desk, '더 보기').isVisible()));
+  const bar = await Promise.all((await desk.locator('.who, .mods .key, .dock .dk:visible, .end').all()).map((b) => b.boundingBox()));
+  assert.equal(bar.length, 11);
+  let right = 0;
+  for (const r of bar.sort((a, b) => a.x - b.x)) {
+    assert.ok(r.x >= right && r.x + r.width <= 1440 && r.y >= 0 && r.y + r.height <= 48, `막대에서 겹치거나 벗어남: ${JSON.stringify(r)}`);
+    right = r.x + r.width;
+  }
+  // 판은 도구 아래로 열리고 무대 크기는 그대로.
+  await dock(desk, '단축키').click();
+  const sheet = await desk.locator('.sheet').boundingBox();
+  assert.ok(sheet.y >= 48 && sheet.y < 72 && sheet.x + sheet.width <= 1440, JSON.stringify(sheet));
+  assert.deepEqual(await desk.locator('.stage').boundingBox(), stage);
+  await desk.screenshot({ path: join(OUT, 'remote-1440.png') });
+  await dock(desk, '단축키').click();
 });
 
 test('마우스·글자·한글·Enter·특수키 막대가 input 채널로 간다', async () => {

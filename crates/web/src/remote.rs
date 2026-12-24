@@ -271,7 +271,8 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
         let cover = sheet_ref
             .get_untracked()
             .map(|s| s.get_bounding_client_rect())
-            .filter(|s| s.height() > 0.0)
+            // 마우스 PC 는 판이 위에서 내려온다 — 아래를 덮지 않으니 보이는 높이가 그대로다.
+            .filter(|s| s.height() > 0.0 && s.top() - top > 16.0)
             // 눕힌 폰은 판 아래 보조 키도 무대를 덮는다 — 판 위 끝부터 센다.
             .map_or(0.0, |s| top + h - s.top());
         Some((w, (h - cover).max(1.0), ch))
