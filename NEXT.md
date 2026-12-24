@@ -1,10 +1,11 @@
 <!-- NEXT-ACTION -->
-M · dev:build · SPEC 06 화면 다시 디자인 + 패널 — 구현·리뷰·배포·이 PC 설치 끝 (커밋 f88b976, 2026-12-23)
-- 다음 할 일: ① 사용자 iPhone 의견 받기(새 화면·패널). ② 맥 에이전트 새로 빌드 — 맥에서 `git pull` 뒤 `cargo build -p agent --release`, 다시 켠 뒤 화면 기록·손쉬운 사용 권한 확인(docs/specs/03-macos/START.md). 그 전까지 맥 패널은 「답이 없습니다」. ③ 패널에서 아직 안 눌러 본 것: 캡처·창 바꾸기·VS Code·브라우저·이전/다음 곡·재생·붙여넣기·복사(운영)·잠그기.
+M · dev:build · SPEC 07 보관함 — 구현·리뷰·배포·실제 28개 옮기기 끝 (커밋 809fb8a, 2026-12-24)
+- 다음 할 일: ① 사용자 iPhone 의견 받기(보관함·새 화면·패널). ② 맥 에이전트 새로 빌드 — 맥에서 `git pull` 뒤 `cargo build -p agent --release`, 다시 켠 뒤 화면 기록·손쉬운 사용 권한 확인(docs/specs/03-macos/START.md). 그 전까지 맥 패널은 「답이 없습니다」. ③ 패널에서 아직 안 눌러 본 것: 캡처·창 바꾸기·VS Code·브라우저·이전/다음 곡·재생·붙여넣기·복사(운영)·잠그기.
 - 주의: 사용자가 쓰는 PC 의 단추·소리를 시험 삼아 누르지 않는다(AGENTS.md).
 - 주의: 자료 폴더 `C:\ProgramData\WebDesktop` 는 SYSTEM·Administrators 만 — 로그는 관리자 PowerShell 로. 에이전트 실행 파일은 모르는 인자를 받아도 상주로 켜진다.
-- 시험: `scripts/verify.ps1`, `node --test tools/hub.test.mjs`(25)·`tools/agent.test.mjs`(7)·`tools/web.test.mjs`(15), `node tools/check-access.mjs`. `PATH` 에 `~/.cargo/bin`.
-- 배포판: 허브 18402e49(직전 7e9851d8) · 웹앱 08b1beff(직전 c6a9a82f) · 설치 파일 R2 `webdesktop-releases/windows/webdesktop-agent.exe` sha256 cb0ad59b…(직전 94d4926a…, 사본 `target/agent-prev/94d4926a.exe`) · 이 PC 서비스 `WebDesktopAgent` 도 cb0ad59b.
+- 시험: `scripts/verify.ps1`, `node --test tools/hub.test.mjs`(30)·`tools/vault.test.mjs`(10)·`tools/agent.test.mjs`(7)·`tools/web.test.mjs`(15, 화면 검사는 `UI_CHECK=<dev 플러그인>/skills/ui/scripts/ui-check.mjs` 를 줘야 돈다) — 같은 포트라 차례로. `node tools/check-access.mjs`. `PATH` 에 `~/.cargo/bin`.
+- 배포판: 허브 12d0cf1b(직전 18402e49) · 웹앱 e2fddba7(직전 417e4a22, 보관함 전 08b1beff) · 설치 파일 R2 `webdesktop-releases/windows/webdesktop-agent.exe` sha256 cb0ad59b…(직전 94d4926a…, 사본 `target/agent-prev/94d4926a.exe`) · 이 PC 서비스 `WebDesktopAgent` 도 cb0ad59b.
 - 남은 확인(옛): SPEC 05 리뷰에서 미룬 것(자식 토큰 특권 줄이기, Downloads 에서 관리자로 켤 때 DLL 끼워 넣기, 바탕 화면 핸들 1개 누수), Ctrl 눌림 재발 시 `input.stuck_mods`, T11 SC-006, FR-010, T12 uptime.
+- 보관함: PC 도구는 `D:\_personal\deep-research` 의 `track` 스킬, 열쇠는 `~/.webdesktop-vault-key`(허브 비밀 VAULT_TOKEN 과 같은 값, 저장소·글에 적지 않는다).
 - 맥: 덮개를 닫으면 캡처할 모니터가 없어 영상이 안 온다(덮개 열기·더미 플러그·가상 모니터). 화면 기록 권한이 없어도 빈 화면이고 이유가 안 뜬다.
 <!-- /NEXT-ACTION -->
