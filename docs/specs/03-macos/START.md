@@ -46,3 +46,29 @@
 - 주의: debug 빌드는 잠금 화면처럼 계속 바뀌는 화면에서 색 변환이 느려 세션이 멈춘다 — 잠긴 상태 확인은 `AGENT_PROFILE=release`.
 - 2026-12-13 맥 화면 안 옴: 12-04 재부팅 뒤 LaunchAgent 로 켜진 에이전트는 `macos.permissions screen:false` — 12-01 시험은 터미널에서 켜 터미널 권한을 썼다. 자동 시작판은 실행 파일 자체(`target/release/webdesktop-agent`)에 화면 기록·손쉬운 사용을 켜야 한다(맥 암호 필요, 사용자가 켬). 다시 빌드하면 ad-hoc 서명이 바뀌어 다시 켜야 할 수 있다. 권한이 없어도 뷰어에는 이유가 안 뜬다(빈 화면).
 - 남은 일: ① Windows PC 에서 `scripts/verify.ps1` 로 cfg 변경 회귀 확인(맥에서 Windows 교차 빌드 불가 — openh264 C 빌드). ② 맥 설치 파일 배포 — 브라우저로 받은 맨 실행 파일은 실행 권한이 빠진다 → zip 또는 .pkg, 서명·공증, 웹앱 「기기 추가」에 Mac 단추(지금 문구 「Mac 설치 파일은 아직 없습니다」). ③ VideoToolbox 하드웨어 인코딩. ④ 재부팅 뒤 로그인 창(LaunchDaemon, 키를 키체인으로). ⑤ 실기기 MAC_OS_PROMPTS 세기(목표 1).
+
+### 2026-12-24 — 맥에서 이어서 할 일: 화질 (Windows 세션이 남김, 맥에서 빌드·확인한 것 아님)
+사용자 2026-12-24 「피시에서 원격 피시 화면 보니까 화질이 너무 낮은데?」. Windows 는 끝(커밋 2246b59, DL-28). 근거와 버린 방법은 `autopilot/webdesktop/decision-log.md` DL-28, 상수는 `03-prd.md` 상수 표.
+
+**이미 들어간 것 — 맥은 새로 빌드만 하면 되는 부분**
+- 비트레이트가 4Mbps 고정에서 망에 따라 0.3~20Mbps 로(`helper/video.rs` `next_bps`, `helper/mod.rs` `Event::MediaEgressStats`). OS 공통. openh264 는 도는 중에 못 바꿔 1.5배 넘게 달라질 때 인코더를 새로 만든다(키프레임이 하나 나간다).
+- 하지 말 것: str0m `enable_bwe` — 켜 보니 같은 PC 안에서도 0.4Mbps 로 떨어졌다.
+
+**Windows 에만 있는 것**
+- 멈추면 다시 선명하게(`Video::sharpen`, `VIDEO_SHARPEN_MS`)는 하드웨어 인코더에서만 돈다. NVIDIA 인코더가 화면이 멈춰도 흐린 글자를 고치지 않아서 넣었다. openh264 는 다시 보낼 때마다 스스로 나아져 맥은 지금 필요 없다. VideoToolbox 를 넣으면 같은 문제가 있는지 재고, 있으면 이 함수의 cfg 를 넓힌다.
+
+**맥에서 고칠 것 — 레티나 글자가 거칠다**
+- 원인: `platform/macos/capture.rs` `Capturer::new` 가 점 크기로 받는다(`cfg.setWidth(display.width())`). 내장 화면이 1470×956 으로만 나간다.
+- 함정: 픽셀 크기(2940×1912)로만 바꾸면 소용없다. `out_size` 가 `VIDEO_MAX_EDGE`(2560)를 넘으면 정수배로 줄여 다시 1470×956 이 되고, 점을 건너뛰며 골라 더 거칠어진다. SCK 가 줄이게 긴 변을 2560 이하로 맞춰 `setWidth`/`setHeight` 에 준다(내장 화면이면 2560×1664, 짝수로). 픽셀 크기는 `CGDisplayCopyDisplayMode` → `CGDisplayModeGetPixelWidth/Height`. 점 크기보다 작아지지 않게, 레티나가 아니면 지금과 같게.
+- 입력 좌표는 0~1 이라 영향이 없을 것이다 — 가장자리 클릭으로 확인.
+- 화면이 바뀐 것을 아는 `display` 비교는 점 크기라, 점은 같고 배율만 바뀌는 때를 놓친다. 픽셀 크기도 넣는다.
+- 속도: 점 수가 약 3배다. 지금 맥은 openh264(CPU)뿐이고, Windows PC(CPU 는 다름)에서 1080p 한 장이 스크롤 중 약 22ms, 크게 바뀐 장은 약 80ms 였다. 30장/초는 33ms 안이어야 한다. 배포판에서 재고, 넘으면 VideoToolbox 하드웨어 인코딩(남은 일 ③)을 먼저 하거나 크기를 낮춘다.
+
+**순서**
+1. `git pull --rebase` → `cargo build -p agent --release`. 빌드가 되는지, 경고가 없는지부터(`cargo clippy -p agent --all-targets -- -D warnings`).
+2. 상주 에이전트를 새 판으로: `launchctl kickstart -k gui/$(id -u)/com.webdesktop.agent`. 다시 빌드하면 서명이 바뀌어 화면 기록·손쉬운 사용을 다시 켜야 할 수 있다(사용자 손, 위 2026-12-13 줄).
+   여기까지로 비트레이트와, 12-23 에 더한 패널(FR-024, 맥에서 빌드된 적 없음)이 맥에 들어간다.
+3. 고치기 전에 `AGENT_PROFILE=release node --test tools/agent.test.mjs`(7개 — 비트레이트가 4000 위로 오르는지도 본다). 화면이 거의 안 바뀌면 비트레이트가 안 올라 그 줄에서 기다림 초과가 날 수 있다(보낸 양이 있어야 올린다).
+4. 레티나 캡처를 고치고 3번을 다시 — 「실제 화면」 줄의 크기가 1470×956 에서 2560×… 로 바뀌고 `input.applied` 가 전보다 크게 늘지 않아야 한다.
+5. fmt·clippy·test·deny 뒤 커밋·푸시. 맥 설치 파일은 없으므로 R2 에 올릴 것은 없다.
+- 시험은 사용자가 쓰는 화면·소리를 건드리지 않는다(AGENTS.md). `agent.test` 는 효과 없는 키만 보낸다.
