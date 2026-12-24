@@ -81,8 +81,8 @@
 - 다시 빌드한 뒤 `launchctl kickstart -k` 는 안 된다: launchd 가 옛 서명을 기억해 `OS_REASON_CODESIGNING` 으로 끈다(`needs LWCR update`). `launchctl bootout gui/$(id -u)/com.webdesktop.agent` → `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.webdesktop.agent.plist`. 2026-12-24 새 판을 이렇게 켰다 — 허브에는 붙었고, `macos.permissions` 가 `screen:false input:false` 라 사용자가 두 권한을 켜면 같은 두 명령으로 다시 켠다.
 
 **2026-12-24 고정 인증서 서명 검토**
-- 결론: 쓰기를 권한다(적용은 사용자 답 뒤). 지금 서명(ad-hoc)은 신원이 파일 해시라 빌드마다 바뀐다. 이 맥에 있는 「Apple Development」 인증서(2027-06-19 만료)로 서명하면 신원이 「식별자 + 인증서 이름」이 된다. 서로 다른 빌드 둘(release·debug)의 사본을 서명해 같은 신원임을 `codesign -v -R` 로 확인했다.
-- 아직 안 한 것: 도는 에이전트에는 적용하지 않았다. 바꿀 때 한 번은 화면 기록·손쉬운 사용을 다시 켜야 하고, 그동안 맥에 원격으로 못 들어온다 — 사용자가 맥 앞에 있을 때 한다. 그 뒤 다시 빌드해도 권한이 남는지는 그때 확인한다.
+- 결론: 쓴다(사용자 2026-12-24 「다시 켜」). 지금 서명(ad-hoc)은 신원이 파일 해시라 빌드마다 바뀐다. 이 맥에 있는 「Apple Development」 인증서(2027-06-19 만료)로 서명하면 신원이 「식별자 + 인증서 이름」이 된다. 서로 다른 빌드 둘(release·debug)의 사본을 서명해 같은 신원임을 `codesign -v -R` 로 확인했다.
+- 2026-12-24 도는 에이전트에 적용하고 다시 켰다. 예상대로 `macos.permissions` 가 `screen:false input:false` — 사용자가 한 번 다시 켜야 한다. 그 뒤 다시 빌드해도 권한이 남는지는 다음 빌드에서 확인한다.
 - 순서: `cargo build -p agent --release` → `codesign --force --sign "Apple Development" --identifier com.webdesktop.agent target/release/webdesktop-agent` → 위의 `launchctl bootout`·`bootstrap` → 시스템 설정에서 두 권한을 뺐다가 다시 넣기 → 다시 `bootout`·`bootstrap`.
 - 인증서 이름에 사용자 메일이 들어 있어 서명한 파일은 남에게 주지 않는다(배포는 Developer ID + 공증, 위 남은 일 ②).
 - `agent.test` 는 `AGENT_TARGET_DIR` 로 다른 폴더에 빌드한다 — 그냥 `AGENT_PROFILE=release` 로 돌리면 상주 에이전트 파일을 덮어쓴다.
