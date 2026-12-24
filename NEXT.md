@@ -1,6 +1,6 @@
 <!-- NEXT-ACTION -->
 M · dev:build · SPEC 07 보관함 — 배포 끝, PC 정리 도구 합침(DL-27, 2026-12-24)
-- 다음 할 일: ⓪ 실제 링크 하나로 「받은 것 정리해」를 처음부터 끝까지, 그다음 매일 자동 정리 여부(사용자 답 대기). ① 사용자 iPhone 의견 받기(보관함·새 화면·패널). ② 맥 에이전트 새로 빌드 — 맥에서 `git pull` 뒤 `cargo build -p agent --release`, 다시 켠 뒤 화면 기록·손쉬운 사용 권한 확인(docs/specs/03-macos/START.md). 그 전까지 맥 패널은 「답이 없습니다」. ③ 패널에서 아직 안 눌러 본 것: 캡처·창 바꾸기·VS Code·브라우저·이전/다음 곡·재생·붙여넣기·복사(운영)·잠그기.
+- 다음 할 일: ⓪ 매일 자동 정리 여부(사용자 답 대기) — 「받은 것 정리해」는 2026-12-24 실제 링크 하나로 처음부터 끝까지 됨. ① 사용자 iPhone 의견 받기(보관함·새 화면·패널). ② 맥 에이전트 새로 빌드 — 맥에서 `git pull` 뒤 `cargo build -p agent --release`, 다시 켠 뒤 화면 기록·손쉬운 사용 권한 확인(docs/specs/03-macos/START.md). 그 전까지 맥 패널은 「답이 없습니다」. ③ 패널에서 아직 안 눌러 본 것: 캡처·창 바꾸기·VS Code·브라우저·이전/다음 곡·재생·붙여넣기·복사(운영)·잠그기.
 - 주의: 사용자가 쓰는 PC 의 단추·소리를 시험 삼아 누르지 않는다(AGENTS.md).
 - 주의: 자료 폴더 `C:\ProgramData\WebDesktop` 는 SYSTEM·Administrators 만 — 로그는 관리자 PowerShell 로. 에이전트 실행 파일은 모르는 인자를 받아도 상주로 켜진다.
 - 시험: `scripts/verify.ps1`, `node --test tools/hub.test.mjs`(30)·`tools/vault.test.mjs`(11)·`tools/agent.test.mjs`(7)·`tools/web.test.mjs`(15, 화면 검사는 `UI_CHECK=<dev 플러그인>/skills/ui/scripts/ui-check.mjs` 를 줘야 돈다) — 같은 포트라 차례로. `node tools/check-access.mjs`. `PATH` 에 `~/.cargo/bin`.
