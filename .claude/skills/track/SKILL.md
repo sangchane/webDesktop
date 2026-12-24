@@ -18,7 +18,8 @@ description: 인스타·유튜브·카카오톡 캡처에서 찾은 기능과 �
 3. 없으면 WebSearch나 `gh`로 원본 저장소를 찾아 하는 일, 마지막 수정일, 라이선스를 확인한다. 못 찾으면 메모에 「원본 못 찾음」이라고 쓴다. 설치는 사용자가 시킬 때만 한다.
 4. JSON을 만들어 `track put item`으로 넣는다. 꼭 있어야 하는 칸은 `title`, `name`, `cat`, `st`, `found`다. 기능이 아닌 소식 글은 넣지 않는다.
 5. 하나를 끝낼 때마다 `track done`으로 뺀다. 못 읽었으면 `track fail`로 까닭을 사용자가 아는 말로 적는다(예: 「비공개 게시물이라 읽지 못했습니다. 캡처로 넣으세요」). 지난번에 비공개나 삭제로 실패한 것은 다시 읽지 않는다. `track done`과 `track fail`은 하나씩 차례로 실행한다. 「본 뒤에 글이 바뀌었습니다」가 나오면 `track inbox`부터 다시 한다. 마지막에 `track sync`, 이어서 `track end`를 실행한다. 모두 실패했어도 실행한다. 받은 것이 0개였으면 `track end`는 필요 없다. `track end`는 여기서만 쓴다.
-6. 답에는 무엇인지, 사용자의 어느 프로젝트에 쓸 만한지, 이미 가진 것과 겹치는지를 쓴다.
+6. 설치하는 도구가 아니라 다시 쓸 지식(이름·구성·수치)이면 dev 플러그인에도 넣는다. `~/.claude/plugins/marketplaces/sangchane/skills/names/SKILL.md`의 「새로 모은 것을 더할 때」를 따르고, `ap`에 날짜와 `dev:names 스킬`을 적는다. 플러그인 판 번호를 올려 `bash tools/check.sh` 통과 뒤 커밋·푸시하고 `claude plugin update dev@sangchane`을 돌린다.
+7. 답에는 무엇인지, 사용자의 어느 프로젝트에 쓸 만한지, 이미 가진 것과 겹치는지를 쓴다.
 
 ## 칸
 
