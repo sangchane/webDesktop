@@ -55,23 +55,32 @@ pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T, Fail> {
 
 pub async fn post<T: DeserializeOwned>(path: &str, body: &impl Serialize) -> Result<T, Fail> {
     let b = serde_json::to_string(body).map_err(|_| Fail::Hub(ErrorType::BadRequest))?;
-    call("POST", path, Some(b)).await
+    call("POST", path, Some((b.into(), "application/json"))).await
+}
+
+pub async fn patch<T: DeserializeOwned>(path: &str, body: &impl Serialize) -> Result<T, Fail> {
+    let b = serde_json::to_string(body).map_err(|_| Fail::Hub(ErrorType::BadRequest))?;
+    call("PATCH", path, Some((b.into(), "application/json"))).await
+}
+
+pub async fn put_file<T: DeserializeOwned>(path: &str, f: &web_sys::File) -> Result<T, Fail> {
+    call("PUT", path, Some((f.into(), "application/octet-stream"))).await
 }
 
 async fn call<T: DeserializeOwned>(
     method: &str,
     path: &str,
-    body: Option<String>,
+    body: Option<(JsValue, &str)>,
 ) -> Result<T, Fail> {
     let init = RequestInit::new();
     init.set_method(method);
     // Access 로그인이 끝나면 로그인 화면으로 돌려보낸다 — 따라가지 않고 「로그인 끝」으로 본다.
     init.set_redirect(RequestRedirect::Manual);
-    if let Some(b) = body {
+    if let Some((b, kind)) = body {
         let h = Headers::new().map_err(|_| Fail::Network)?;
-        let _ = h.set("content-type", "application/json");
+        let _ = h.set("content-type", kind);
         init.set_headers(&h);
-        init.set_body(&JsValue::from_str(&b));
+        init.set_body(&b);
     }
     let resp: Response = JsFuture::from(window().fetch_with_str_and_init(path, &init))
         .await

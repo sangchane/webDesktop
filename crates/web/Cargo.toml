@@ -27,4 +27,5 @@ features = [
   "RtcIceConnectionState", "RtcTrackEvent", "RtcDataChannel", "RtcDataChannelState",
   "MediaStream", "MediaStreamTrack", "HtmlVideoElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "HtmlMediaElement", "HtmlTextAreaElement", "HtmlElement", "Element", "DomRect",
   "KeyboardEvent", "MouseEvent", "WheelEvent", "TouchEvent", "TouchList", "Touch", "FocusOptions", "PointerEvent",
+  "History", "MediaQueryList", "HtmlDialogElement", "HtmlInputElement", "File", "FileList", "Blob",
 ]

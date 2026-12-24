@@ -5,7 +5,10 @@ use serde::Deserialize;
 use worker::{SqlStorage, SqlStorageValue as V};
 
 /// (판, SQL) — 순서대로. 적용한 파일은 고치지 않는다.
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_init.sql")),
+    (2, include_str!("../migrations/0002_vault.sql")),
+];
 
 /// 아직 적용하지 않은 마이그레이션만 (두 번째 실행은 0개).
 pub fn pending(current: i64) -> impl Iterator<Item = &'static (i64, &'static str)> {
@@ -296,6 +299,84 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+}
+
+/// 보관함 한 줄 — `data` 는 proto::vault JSON.
+#[derive(Debug, Clone, Deserialize)]
+pub struct VaultRow {
+    pub kind: String,
+    pub id: String,
+    pub data: String,
+    pub deleted_at: Option<i64>,
+}
+
+const VAULT_COLS: &str = "kind, id, data, deleted_at";
+
+impl Store {
+    pub fn vault_all(&self) -> worker::Result<Vec<VaultRow>> {
+        self.0
+            .exec(
+                &format!("SELECT {VAULT_COLS} FROM vault ORDER BY updated_at DESC"),
+                None,
+            )?
+            .to_array()
+    }
+
+    pub fn vault_get(&self, kind: &str, id: &str) -> worker::Result<Option<VaultRow>> {
+        Ok(self
+            .0
+            .exec(
+                &format!("SELECT {VAULT_COLS} FROM vault WHERE kind = ? AND id = ?"),
+                vec![kind.into(), id.into()],
+            )?
+            .to_array::<VaultRow>()?
+            .pop())
+    }
+
+    pub fn vault_put(
+        &self,
+        kind: &str,
+        id: &str,
+        data: &str,
+        now: i64,
+        deleted_at: Option<i64>,
+    ) -> worker::Result<()> {
+        self.0.exec(
+            "INSERT INTO vault (kind, id, data, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at",
+            vec![kind.into(), id.into(), data.into(), now.into(), deleted_at.into()],
+        )?;
+        Ok(())
+    }
+
+    /// 사진 시각만 — 사진을 받는 동안 바뀐 다른 칸을 덮지 않게.
+    pub fn vault_pic(&self, id: &str, now: i64) -> worker::Result<()> {
+        self.0.exec(
+            "UPDATE vault SET data = json_set(data, '$.pic', CAST(? AS INTEGER)), updated_at = ? WHERE kind = 'item' AND id = ?",
+            vec![now.into(), now.into(), id.into()],
+        )?;
+        Ok(())
+    }
+
+    pub fn vault_expired(&self, before: i64) -> worker::Result<Vec<VaultRow>> {
+        self.0
+            .exec(
+                &format!("SELECT {VAULT_COLS} FROM vault WHERE deleted_at < ?"),
+                vec![before.into()],
+            )?
+            .to_array()
+    }
+
+    /// 아직 `before` 보다 먼저 지운 줄일 때만 없앤다. 없앴으면 true.
+    pub fn vault_drop(&self, kind: &str, id: &str, before: i64) -> worker::Result<bool> {
+        let gone = self
+            .0
+            .exec(
+                &format!("DELETE FROM vault WHERE kind = ? AND id = ? AND deleted_at < ? RETURNING {VAULT_COLS}"),
+                vec![kind.into(), id.into(), before.into()],
+            )?
+            .to_array::<VaultRow>()?;
+        Ok(!gone.is_empty())
     }
 }
 

@@ -2,6 +2,7 @@
 use leptos::prelude::*;
 use proto::Os;
 use std::cell::Cell;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// 24 격자 선 아이콘. 이름이 없으면 컴파일이 안 되게 상수로 둔다.
@@ -64,6 +65,21 @@ pub mod icon {
         r#"<circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="12" cy="12" r="8"/>"#;
     pub const TAP2: &str = r#"<circle cx="8" cy="12" r="3" fill="currentColor"/><circle cx="16" cy="12" r="3" fill="currentColor"/>"#;
     pub const SCROLL: &str = r#"<path d="M8 6v12M5 9l3-3 3 3M16 6v12M13 15l3 3 3-3"/>"#;
+    pub const FILTER: &str = r#"<path d="M4 7h16M7 12h10M10 17h4"/>"#;
+    pub const CHEV: &str = r#"<path d="M6 9l6 6 6-6"/>"#;
+    pub const TRASH: &str = r#"<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>"#;
+    pub const BOX: &str = r#"<path d="M4 5h16v4H4zM5 9v10h14V9M10 13h4"/>"#;
+    pub const INBOX: &str = r#"<path d="M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5"/>"#;
+    pub const NODES: &str = r#"<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="9" r="2.5"/><circle cx="9" cy="18" r="2.5"/><path d="M8.4 6.6l7.2 1.8M6.6 8.4l1.8 7.2M16.4 11l-5.6 5.2"/>"#;
+    pub const DOC: &str = r#"<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>"#;
+    pub const PHONE: &str =
+        r#"<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>"#;
+    pub const HOME: &str = r#"<path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6"/>"#;
+    pub const HALF: &str =
+        r#"<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>"#;
+    pub const RING: &str = r#"<circle cx="12" cy="12" r="8"/>"#;
+    pub const RING_OK: &str = r#"<circle cx="12" cy="12" r="8"/><path d="M8.5 12l2.5 2.5 4.5-5"/>"#;
+    pub const RING_NO: &str = r#"<circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/>"#;
     pub const PINCH: &str = r#"<path d="M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5"/>"#;
 }
 
@@ -111,22 +127,55 @@ pub fn tile(os: Os, on: bool, size: u32) -> impl IntoView {
     }
 }
 
-#[derive(Clone, PartialEq)]
+type Act = (&'static str, Arc<dyn Fn() + Send + Sync>);
+
+#[derive(Clone)]
 pub struct Toast {
     pub bad: bool,
     pub text: String,
+    /// 알림 안의 단추(되돌리기).
+    pub act: Option<Act>,
 }
 
 const TOAST_MS: u64 = 5000;
 
 /// 짧은 알림 하나 — 새 것이 앞 것을 덮고, 늦은 타이머가 새 것을 지우지 않는다.
 pub fn toast(sig: RwSignal<Option<Toast>>, bad: bool, text: String) {
+    show(
+        sig,
+        Toast {
+            bad,
+            text,
+            act: None,
+        },
+    );
+}
+
+/// 단추가 붙은 알림 — 누르면 알림을 닫고 `f` 를 부른다.
+pub fn toast_act(
+    sig: RwSignal<Option<Toast>>,
+    text: String,
+    name: &'static str,
+    f: impl Fn() + Send + Sync + 'static,
+) {
+    let act: Option<Act> = Some((name, Arc::new(f)));
+    show(
+        sig,
+        Toast {
+            bad: false,
+            text,
+            act,
+        },
+    );
+}
+
+fn show(sig: RwSignal<Option<Toast>>, t: Toast) {
     thread_local!(static GEN: Cell<u32> = const { Cell::new(0) });
     let gen = GEN.with(|g| {
         g.set(g.get().wrapping_add(1));
         g.get()
     });
-    sig.set(Some(Toast { bad, text }));
+    sig.set(Some(t));
     set_timeout(
         move || {
             if GEN.with(Cell::get) == gen {

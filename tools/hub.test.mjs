@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import {
   HUB, CODE_TTL, OFFLINE, INSTALL_BYTES, TICKET_TTL, turn, jwt, api, hub, agentKey, enrollBody,
-  open, quiet, until, connectAgent, startStack, stopStack,
+  open, quiet, until, connectAgent, startStack, stopStack, APP, VAULT_TOKEN,
 } from './stack.mjs';
 
 before(startStack);
@@ -394,4 +394,68 @@ test('빈도: 분당 60회를 넘으면 rate_limited', async () => {
     if (r.status === 429) limited = r.body;
   }
   assert.equal(limited?.type, 'rate_limited');
+});
+
+// ---- FR-025 보관함 ----
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const NEW = { title: '구조를 그림으로', name: 'archify', cat: 3, st: 1, found: '2026-12-24' };
+const put = (id, body, o = {}) => api(`/api/vault/${o.kind ?? 'item'}/${id}`, { method: 'PATCH', body, ...o });
+const agentVault = (path, { token = VAULT_TOKEN, method = 'GET', body, type = 'application/json' } = {}) =>
+  fetch(`${HUB}/agent/vault${path}`, { method, body, headers: { 'content-type': type, 'x-test-ip': 'vault-pc', ...(token && { authorization: `Bearer ${token}` }) } });
+
+test('보관함: 로그인·열쇠가 없거나 틀리면 401', async () => {
+  assert.equal((await api('/api/vault', { token: null, ip: 'vault-x' })).status, 401);
+  for (const token of [null, 'wrong', VAULT_TOKEN + 'x']) assert.equal((await agentVault('', { token })).status, 401);
+  assert.equal((await hub('/api/vault')).status, 404);
+});
+
+test('보관함: 넣기 → 폰과 PC 가 다른 칸을 고쳐도 둘 다 남음 → 틀린 값은 400', async () => {
+  assert.equal((await put('archify', { st: 2 })).status, 400, '없는 줄은 부분만으로 못 만든다');
+  assert.equal((await put('archify', NEW)).status, 200);
+  await Promise.all([
+    put('archify', { st: 2, memo: '좋음' }),
+    agentVault('/item/archify', { method: 'PATCH', body: JSON.stringify({ usage: { n: 7 }, ev: [['2026-12-24', 'WebDesktop']] }) }),
+  ]);
+  const { body } = await api('/api/vault');
+  assert.equal(body.items.length, 1);
+  const i = body.items[0];
+  assert.deepEqual([i.st, i.memo, i.usage.n, i.ev[0][1], i.title], [2, '좋음', 7, 'WebDesktop', NEW.title]);
+  assert.equal((await put('archify', { url: 'javascript:alert(1)' })).body.type, 'bad_request');
+  assert.equal((await put('archify', { memo: 'x'.repeat(70_000) })).body.type, 'too_large');
+});
+
+test('보관함: 사진은 그림만 받고 로그인해야 보인다. 60번 넘게 받아도 막히지 않는다', async () => {
+  const pic = (body, id = 'archify') => agentVault(`/pic/item/${id}/0`, { method: 'PUT', body, type: 'image/png' });
+  assert.equal((await pic('<svg onload=alert(1)>')).status, 400);
+  assert.equal((await pic(PNG, 'none')).status, 404);
+  assert.equal((await pic(PNG)).status, 200);
+  assert.ok((await api('/api/vault')).body.items[0].pic > 0);
+  const get = (h) => fetch(`${APP}/api/vault/pic/item/archify/0`, { headers: h });
+  assert.equal((await get({ 'x-test-ip': '10.9.9.9' })).status, 401);
+  const codes = await Promise.all(Array.from({ length: 70 }, () => get({ 'cf-access-jwt-assertion': jwt() }).then(async (r) => [r.status, r.headers.get('content-type'), Buffer.from(await r.arrayBuffer()).equals(PNG)])));
+  assert.ok(codes.every(([s, t, same]) => s === 200 && t === 'image/png' && same), JSON.stringify(codes.find((c) => c[0] !== 200)));
+});
+
+test('보관함: 지우기 → 되돌리기, 30일 뒤에는 사진까지 없어진다', async () => {
+  const t0 = Date.now();
+  await put('archify', { deleted: true }, );
+  assert.equal((await api('/api/vault')).body.items[0].deleted, true);
+  assert.equal((await put('archify', { st: 2 })).status, 404, '지운 것에 모르고 덮지 않는다');
+  await put('archify', { deleted: false });
+  assert.equal((await api('/api/vault', { now: t0 + 31 * 86_400_000 })).body.items.length, 1, '되돌린 것은 안 없어진다');
+  await put('archify', { deleted: true });
+  assert.equal((await api('/api/vault', { now: t0 + 29 * 86_400_000 })).body.items.length, 1);
+  assert.equal((await api('/api/vault', { now: t0 + 31 * 86_400_000 })).body.items.length, 0);
+  assert.equal((await agentVault('/pic/item/archify/0')).status, 404);
+});
+
+test('보관함: 받은 것에 캡처를 넣고 PC 가 꺼내 본다', async () => {
+  const id = 'inbox-1';
+  const r = await fetch(`${APP}/api/vault/pic/inbox/${id}/0`, { method: 'PUT', body: PNG, headers: { 'cf-access-jwt-assertion': jwt(), 'content-type': 'image/png' } });
+  assert.equal(r.status, 200);
+  assert.equal((await put(id, { at: Date.now() }, { kind: 'inbox' })).status, 400, '빈 것은 안 받는다');
+  assert.equal((await put(id, { at: Date.now(), pics: 1 }, { kind: 'inbox' })).status, 200);
+  const list = await (await agentVault('')).json();
+  assert.equal(list.inbox[0].id, id);
+  assert.ok(Buffer.from(await (await agentVault(`/pic/inbox/${id}/0`)).arrayBuffer()).equals(PNG));
 });

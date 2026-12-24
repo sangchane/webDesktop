@@ -13,6 +13,7 @@ mod remote;
 mod session;
 mod shot;
 mod ui;
+mod vault;
 mod vkbd;
 mod zoom;
 
@@ -34,6 +35,7 @@ thread_local! {
 pub enum Screen {
     List,
     Add,
+    Vault,
     /// t0 = 기기를 누른 시각(첫 프레임까지 잰다).
     Remote {
         device: Device,
@@ -137,7 +139,11 @@ fn on_msg(st: AppState, m: WsMsg) {
 #[component]
 fn App() -> impl IntoView {
     let st = AppState {
-        screen: RwSignal::new(Screen::List),
+        screen: RwSignal::new(if vault::from_hash() {
+            Screen::Vault
+        } else {
+            Screen::List
+        }),
         devices: RwSignal::new(vec![]),
         load: RwSignal::new(Load::Loading),
         hub: RwSignal::new(None),
@@ -177,6 +183,7 @@ fn App() -> impl IntoView {
     let screen = move || match st.screen.get() {
         Screen::List => view! { <list::List/> }.into_any(),
         Screen::Add => view! { <list::Add/> }.into_any(),
+        Screen::Vault => view! { <vault::VaultScreen/> }.into_any(),
         Screen::Remote { device, t0 } => view! { <remote::Remote device t0/> }.into_any(),
     };
     view! {
@@ -184,7 +191,10 @@ fn App() -> impl IntoView {
         <ask::Asks/>
         <panel::ClipBox/>
         <div class="toast-at" role="status">
-            {move || st.toast.get().map(|t| view! { <p class="toast" class:bad=t.bad>{t.text}</p> })}
+            {move || st.toast.get().map(|t| view! {
+                <div class="toast" class:bad=t.bad class:act=t.act.is_some()><span>{t.text}</span>
+                    {t.act.clone().map(|(name, f)| view! { <button on:click=move |_| { st.toast.set(None); f() }>{name}</button> })}</div>
+            })}
         </div>
     }
 }

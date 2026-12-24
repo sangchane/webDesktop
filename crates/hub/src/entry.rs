@@ -60,8 +60,8 @@ struct ViewerAtt {
 #[durable_object]
 pub struct Hub {
     state: State,
-    env: Env,
-    store: Store,
+    pub(crate) env: Env,
+    pub(crate) store: Store,
     limiter: RefCell<RateLimit>,
     jwks: JwksCache,
     tickets: RefCell<Tickets>,
@@ -79,7 +79,7 @@ struct Config {
     test: bool,
 }
 
-fn log(level: &str, event: &str, fields: serde_json::Value) {
+pub(crate) fn log(level: &str, event: &str, fields: serde_json::Value) {
     let mut v = json!({ "level": level, "event": event });
     if let (Some(o), Some(f)) = (v.as_object_mut(), fields.as_object()) {
         o.extend(f.clone());
@@ -296,11 +296,30 @@ impl Hub {
             .ok()
             .flatten()
             .unwrap_or_else(|| "local".into());
+        let path = req.path();
+        let vault = ["/api/vault", "/agent/vault"].iter().find_map(|p| {
+            path.strip_prefix(p)
+                .filter(|r| r.is_empty() || r.starts_with('/'))
+        });
+        // 보관함은 사진을 한꺼번에 받는다 — 로그인·열쇠가 맞으면 빈도를 세지 않고, 틀리면 아래에서 센다.
+        if let Some(rest) = vault {
+            let auth = if path.starts_with("/api/") {
+                let token = req.headers().get("cf-access-jwt-assertion").ok().flatten();
+                cfg.access.check(token, now_ms, &self.jwks).await
+            } else {
+                self.vault_key(&req)
+            };
+            if auth.is_ok() {
+                return self.vault(req, rest, now_ms).await;
+            }
+        }
         if !self.limiter.borrow_mut().hit(&ip, now_ms) {
             log("warn", "rate_limited", json!({}));
             return Err(ErrorType::RateLimited);
         }
-        let path = req.path();
+        if vault.is_some() {
+            return Err(ErrorType::Unauthorized);
+        }
         if path.starts_with("/api/") {
             let token = req.headers().get("cf-access-jwt-assertion").ok().flatten();
             cfg.access.check(token, now_ms, &self.jwks).await?;
@@ -321,6 +340,19 @@ impl Hub {
             }
             (Method::Get, "/agent/ws") => self.agent_ws(&req, &ip, now_ms).map_err(internal),
             _ => Err(ErrorType::NotFound),
+        }
+    }
+
+    /// PC 의 정리 도구가 쓰는 열쇠(비밀 VAULT_TOKEN, 32자 이상). 해시끼리 견줘 걸린 시간으로 글자를 알 수 없게.
+    fn vault_key(&self, req: &Request) -> std::result::Result<(), ErrorType> {
+        let want = self.env.var("VAULT_TOKEN").map(|v| v.to_string());
+        let given = req.headers().get("authorization").ok().flatten();
+        match (
+            want,
+            given.as_deref().and_then(|g| g.strip_prefix("Bearer ")),
+        ) {
+            (Ok(w), Some(g)) if w.len() >= 32 && service::hash(&w) == service::hash(g) => Ok(()),
+            _ => Err(ErrorType::Unauthorized),
         }
     }
 
@@ -1171,7 +1203,7 @@ fn query(req: &Request, key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn internal(e: Error) -> ErrorType {
+pub(crate) fn internal(e: Error) -> ErrorType {
     log(
         "error",
         "internal_error",

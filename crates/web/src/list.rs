@@ -236,6 +236,7 @@ pub fn List() -> impl IntoView {
             </header>
             {body}
         </main>
+        <crate::vault::Nav vault=false/>
     }
 }
 

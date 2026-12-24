@@ -8,6 +8,7 @@ mod entry;
 mod kakao;
 mod service;
 mod store;
+mod vault;
 pub use entry::Hub;
 
 /// 모든 상태는 이 한 인스턴스에 있다(1인 — 04 「데이터 저장」).

@@ -18,6 +18,7 @@ const AUD = toml.match(/ACCESS_AUD = "(.+)"/)[1];
 export const CODE_TTL = 10 * 60_000; // REG_CODE_TTL_MIN
 export const OFFLINE = 90_000; // OFFLINE_DETECT_SEC
 export const TICKET_TTL = 60_000; // WS_TICKET_TTL_SEC
+export const VAULT_TOKEN = 'test-vault-token-0123456789abcdef';
 export const INSTALL_BYTES = Buffer.from('MZ fake agent');
 
 const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -178,7 +179,7 @@ export async function startStack() {
   writeFileSync(
     DEV_VARS,
     `ACCESS_TEST_JWKS='${JSON.stringify({ keys: [jwk] })}'\nHUB_PUBLIC_URL=${HUB}\n` +
-      `TURN_KEY_ID=test-key\nTURN_KEY_TOKEN=test-token\nTURN_TEST_URL=http://127.0.0.1:${turnServer.address().port}\n`,
+      `VAULT_TOKEN=${VAULT_TOKEN}\nTURN_KEY_ID=test-key\nTURN_KEY_TOKEN=test-token\nTURN_TEST_URL=http://127.0.0.1:${turnServer.address().port}\n`,
   );
   persist = mkdtempSync(join(tmpdir(), 'webdesktop-hub-'));
   // E-12 설치 파일 자리 — 로컬 R2 에 작은 가짜 실행 파일(macOS 는 비워 not_found 를 본다).

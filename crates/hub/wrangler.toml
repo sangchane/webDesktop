@@ -21,6 +21,11 @@ new_sqlite_classes = ["Hub"]
 binding = "RELEASES"
 bucket_name = "webdesktop-releases"
 
+# 보관함 사진(FR-025) — `item/<id>/0`, `inbox/<id>/<n>`. 공개하지 않는다.
+[[r2_buckets]]
+binding = "VAULT"
+bucket_name = "webdesktop-vault"
+
 [observability]
 enabled = true
 

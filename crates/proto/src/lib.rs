@@ -2,6 +2,8 @@
 //! 웹앱(`crates/web`, wasm)도 이 크레이트를 그대로 쓴다 — 타입 생성 단계 없음.
 use serde::{Deserialize, Serialize};
 
+pub mod vault;
+
 /// 판 major. 다르면 상대는 `upgrade_required` 로 닫는다 (05 「규약」).
 pub const PROTO_MAJOR: u32 = 1;
 /// 03 상수 표.

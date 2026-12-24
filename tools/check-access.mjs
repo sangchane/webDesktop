@@ -12,6 +12,8 @@ const checks = [
   ['hub /agent/install 은 공개(토큰 거절 400)', `${HUB}/agent/install/windows?t=x`, (r) => r.status === 400],
   // T5: 입장권은 Access 뒤에서만 받고, 뷰어 WS 는 입장권 없이는 401.
   ['app /api/ws-ticket 은 Access 로그인으로 보냄', [`${APP}/api/ws-ticket`, { method: 'POST', body: '{}' }], (r) => r.status === 302 && /cloudflareaccess\.com/.test(r.headers.get('location') ?? '')],
+  ['app /api/vault 는 Access 로그인으로 보냄', `${APP}/api/vault`, (r) => r.status === 302 && /cloudflareaccess\.com/.test(r.headers.get('location') ?? '')],
+  ['hub /agent/vault 는 열쇠 없이 401', `${HUB}/agent/vault`, (r) => r.status === 401],
   ['hub /ws/viewer 는 입장권 없이 401', `${HUB}/ws/viewer?ticket=x`, (r) => r.status === 401],
 ];
 let fail = 0;
