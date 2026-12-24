@@ -195,6 +195,14 @@ test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, �
   // 1초 재전송을 기다리던 잘못(최대 1000ms)이 돌아오지 않게. 보통 70~130ms, 가끔 230ms 안팎(30장/초·CPU 인코딩 — 2026-11-24).
   if (PROFILE === "release") assert.ok(slowest < 400, `input.applied 가장 느림 ${slowest}ms`);
 
+  // FR-005 — 같은 PC 안이라 막힘이 없다: 비트레이트가 처음 값 위로 오르고, 아래로 내려가지 않는다(DL-28 — 떨어지면 화면이 흐려진다).
+  const rates = await waitFor('비트레이트가 오름', () => {
+    const r = agentLog().split('\n').filter((l) => l.includes('"video.bitrate"')).map((l) => JSON.parse(l).fields.kbps);
+    return r.some((k) => k > 4000) && r;
+  });
+  console.log(`비트레이트 ${rates.join(' → ')}kbps`);
+  assert.ok(Math.min(...rates) >= 4000, `내려감: ${rates}`);
+
   v.ws.send(JSON.stringify({ t: 'session.end', session_id: s.session_id, reason: 'viewer_closed' }));
   v.ws.close();
   console.log(`실제 화면 ${video.w}x${video.h} ${video.codec}, input.applied 가장 느림 ${slowest}ms`);

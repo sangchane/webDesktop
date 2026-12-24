@@ -202,6 +202,14 @@ impl HwH264 {
         }
     }
 
+    /// 도는 중에 전송량을 바꾼다. 드라이버가 안 받으면 처음 값 그대로 간다.
+    pub fn set_bitrate(&self, bps: u32) -> Result<()> {
+        unsafe {
+            self.codec
+                .SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bps))
+        }
+    }
+
     pub fn is_gpu(&self) -> bool {
         self.gpu.is_some()
     }

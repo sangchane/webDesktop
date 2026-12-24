@@ -18,7 +18,7 @@ use str0m::rtp::Extension;
 use str0m::{Candidate, Event, IceConnectionState, Output, Rtc};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{info, warn};
-use video::{Video, INPUT_SETTLE_MS, VIDEO_FPS, VIDEO_IDLE_RESEND_MS};
+use video::{next_bps, Video, INPUT_SETTLE_MS, VIDEO_FPS, VIDEO_IDLE_RESEND_MS};
 
 /// 상주 → 도우미.
 pub enum Cmd {
@@ -127,6 +127,8 @@ fn run(
         .enable_h264(true)
         // 뷰어 jitter 버퍼를 최소로(playout-delay 0/0) — 뷰어 offer 에 있으면 번호는 str0m 이 맞춘다.
         .set_extension(12, Extension::PlayoutDelay)
+        // 뷰어의 수신 보고(손실·왕복)를 1초마다 받아 비트레이트를 맞춘다(FR-005).
+        .set_stats_interval(Some(Duration::from_secs(1)))
         .build(Instant::now());
     rtc.add_local_candidate(Candidate::host(local, "udp")?);
     match stun_server(ice).and_then(|s| stun::query(&sock, s)) {
@@ -160,6 +162,9 @@ fn run(
     let idle = Duration::from_millis(VIDEO_IDLE_RESEND_MS);
     let settle = Duration::from_millis(INPUT_SETTLE_MS);
     let mut next_frame = Instant::now();
+    let mut sent_bytes = 0u64;
+    let mut sent_at = Instant::now();
+    let mut rtt_min = Duration::MAX;
     let mut last_sent: Option<Instant> = None;
     // UDP 최대 크기 — 작은 버퍼는 Windows 에서 큰 데이터그램 하나에 오류(WSAEMSGSIZE)를 낸다.
     let mut buf = vec![0u8; 65536];
@@ -256,6 +261,21 @@ fn run(
                     }
                     Event::ChannelClose(id) if Some(id) == chans.input => inj.release_all(),
                     Event::KeyframeRequest(_) => video.keyframe = true,
+                    Event::MediaEgressStats(s) => {
+                        let secs = (s.timestamp - sent_at).as_secs_f64().max(0.1);
+                        let rate = (s.bytes.saturating_sub(sent_bytes) * 8) as f64 / secs;
+                        (sent_bytes, sent_at) = (s.bytes, s.timestamp);
+                        // 이번 1초에 온 보고가 없으면 판단하지 않는다.
+                        if let (Some(loss), Some(rtt)) = (s.loss, s.rtt) {
+                            rtt_min = rtt_min.min(rtt);
+                            let bps = next_bps(video.bps, rate as u64, loss, rtt - rtt_min);
+                            if bps != video.bps {
+                                let (kbps, rtt) = (bps / 1000, rtt.as_millis() as u64);
+                                info!(event = "video.bitrate", session_id, kbps, loss, rtt);
+                                video.set_bps(bps);
+                            }
+                        }
+                    }
                     _ => {}
                 },
             }
@@ -332,6 +352,10 @@ fn run(
             // 입력이 화면을 안 바꿨어도(커서는 영상에 없다) 한 프레임 뒤엔 보낸다 — D-08 짝이 1초 재전송을 기다리지 않게.
             let applied = |t: &Instant| now - *t >= every || (fresh && now - *t >= settle);
             let input_due = pending.iter().any(|(_, t)| applied(t));
+            // 새 인코더를 여는 동안(약 0.16초) 화면이 멈춘다 — 입력 반영을 기다리는 중에는 미룬다.
+            if pending.is_empty() && video.sharpen(now) {
+                info!(event = "video.sharpen", session_id);
+            }
             let due = video.keyframe || input_due || last_sent.is_none_or(|t| now - t >= idle);
             if let (true, Some(mid), Some(pt)) = (due, mid, pt) {
                 if let Some(bits) = video.encode()? {

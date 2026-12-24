@@ -143,7 +143,10 @@ P1 스토리(US-1·US-2)만으로 MVP 가 성립한다.
 | H264_MAX_LEVEL | 5.1 | H.264 레벨 | 설계 결정 DL-7 (B13) |
 | SAVER_BITRATE_KBPS | 1000 | kbps | 설계 결정 DL-7 (R9) |
 | VIDEO_FPS | 30 | 프레임/초(에이전트 캡처·인코딩 상한) | 설계 결정 DL-20 |
-| VIDEO_BITRATE_KBPS | 4000 | kbps(기본 화질 목표 — 대역폭 맞추기는 FR-005 대역폭 때) | 설계 결정 DL-20 |
+| VIDEO_BITRATE_KBPS | 4000 | kbps(처음 값 — 그 뒤 망 상태를 따라감) | 설계 결정 DL-20 · DL-28 |
+| VIDEO_MAX_BITRATE_KBPS | 20000 | kbps(망이 받쳐 줄 때 올라가는 상한) | 설계 결정 DL-28 |
+| VIDEO_MIN_BITRATE_KBPS | 300 | kbps(망이 나빠도 더 내리지 않는 하한) | 설계 결정 DL-28 |
+| VIDEO_SHARPEN_MS | 400 | ms(크게 바뀌던 화면이 이만큼 잠잠하면 한 번 선명하게 다시 보냄) | 설계 결정 DL-28 |
 | VIDEO_IDLE_RESEND_MS | 1000 | ms(화면이 안 바뀌어도 마지막 화면을 다시 보내는 간격) | 설계 결정 DL-20 |
 | VIDEO_ENC_THREADS | 4 | 실(openh264 인코딩을 나눠 돌리는 수 — 한 장 시간을 줄임) | 설계 결정 DL-23 (지연 개선 2026-11-24) |
 | INPUT_SETTLE_MS | 20 | ms(입력 뒤 화면이 그려질 때까지 기다렸다 바로 찍는 시간 — 60Hz 한 장 16.7ms + 여유. 이 뒤 새로 찍힌 장을 반영 장으로 봄) | 설계 결정 DL-23 (지연 2차 2026-11-24) |
