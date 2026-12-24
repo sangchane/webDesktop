@@ -35,6 +35,8 @@ pub struct Graph {
 }
 
 const STEPS: usize = 420;
+/// 묶음 한 줄의 가장 작은 키 — 점 둘이 위아래로 들어간다.
+const ROW_MIN: f64 = 170.0;
 
 fn hangul(s: &str) -> bool {
     s.chars().any(|c| ('가'..='힣').contains(&c))
@@ -192,28 +194,21 @@ pub fn layout(items: &[VaultItem], width: f64, asked: bool) -> Graph {
     if g.nodes.is_empty() {
         return g;
     }
-    let area: f64 = g.nodes.iter().map(|n| (n.w + 14.0) * (n.h + 14.0)).sum();
-    let k: f64 = match (asked, w) {
+    let mut k: f64 = match (asked, w) {
         (true, _) if narrow => 1.8,
         (true, _) => 2.3,
         (_, w) if w < 340.0 => 3.4,
         _ if narrow => 2.6,
         _ => 3.4,
     };
-    let (min, max): (f64, f64) = match (asked, narrow) {
-        (true, _) => (300.0, 6000.0),
-        (_, true) => (260.0, 4000.0),
-        _ => (300.0, 3000.0),
-    };
-    g.h = (area * k / w).clamp(min, max);
-    // 자리가 모자라 겹치면 키를 늘려 다시 놓는다.
-    for _ in 0..10 {
-        seat(&mut g, narrow);
+    // 자리가 모자라 겹치면 조금씩 넓혀 다시 놓는다.
+    for _ in 0..8 {
+        seat(&mut g, narrow, k);
         settle(&mut g, asked);
         if !crowded(&g.nodes) {
             break;
         }
-        g.h *= 1.15;
+        k *= 1.15;
     }
     g
 }
@@ -227,45 +222,46 @@ fn crowded(nodes: &[Node]) -> bool {
     })
 }
 
-/// 묶음마다 자리를 따로 주고, 이음이 가장 많은 점을 가운데에 둔다.
-fn seat(g: &mut Graph, narrow: bool) {
+/// 묶음마다 크기에 맞는 자리를 따로 주고, 이음이 가장 많은 점을 가운데에 둔다.
+fn seat(g: &mut Graph, narrow: bool, k: f64) {
     let groups = g.groups();
-    let cols = if narrow { 1 } else { groups.len().min(2) };
-    let small = groups
-        .len()
-        .saturating_sub(cols)
-        .clamp(1, if narrow { 2 } else { 3 });
-    let rows = groups.len().saturating_sub(cols).div_ceil(small);
-    let big_h = if rows == 0 { 1.0 } else { 0.74 };
-    let (mut gx, mut gy, mut gh) = (0.0, 0.0, 0.0);
-    for (k, m) in groups.iter().enumerate() {
-        let (cw, ch) = if k < cols {
-            (g.w / cols as f64, g.h * big_h)
-        } else {
-            (g.w / small as f64, g.h * (1.0 - big_h) / rows as f64)
+    let (mut at, mut gy) = (0, 0.0);
+    while at < groups.len() {
+        let per = match (narrow, at) {
+            (true, _) if groups[at].len() > 3 => 1,
+            (true, _) | (false, 0) => 2,
+            _ => 3,
         };
-        if gx + cw > g.w + 1.0 {
-            gx = 0.0;
-            gy += gh;
-        }
-        gh = ch;
-        let hub = m.iter().copied().max_by_key(|n| g.degree(*n)).unwrap_or(0);
-        let (cx, cy) = (gx + cw / 2.0, gy + ch / 2.0);
-        let mut q = 0.0;
-        for &n in m {
-            let (mut x, mut y) = (cx, cy);
-            if n != hub {
-                let a =
-                    q / (m.len() - 1) as f64 * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2;
-                q += 1.0;
-                x += a.cos() * cw * 0.36;
-                y += a.sin() * ch * 0.36;
+        let row = &groups[at..(at + per).min(groups.len())];
+        let cw = g.w / row.len() as f64;
+        let ch = row.iter().fold(ROW_MIN, |h: f64, m| {
+            let area: f64 = m
+                .iter()
+                .map(|n| (g.nodes[*n].w + 14.0) * (g.nodes[*n].h + 14.0))
+                .sum();
+            h.max(area * k / cw)
+        });
+        for (c, m) in row.iter().enumerate() {
+            let gx = cw * c as f64;
+            let hub = m.iter().copied().max_by_key(|n| g.degree(*n)).unwrap_or(0);
+            let mut q = 0.0;
+            for &n in m {
+                let (mut x, mut y) = (gx + cw / 2.0, gy + ch / 2.0);
+                if n != hub {
+                    let a = q / (m.len() - 1) as f64 * std::f64::consts::TAU
+                        - std::f64::consts::FRAC_PI_2;
+                    q += 1.0;
+                    x += a.cos() * cw * 0.36;
+                    y += a.sin() * ch * 0.36;
+                }
+                let node = &mut g.nodes[n];
+                (node.x, node.y, node.cell) = (x, y, (at + c, gx, gy, cw, ch));
             }
-            let node = &mut g.nodes[n];
-            (node.x, node.y, node.cell) = (x, y, (k, gx, gy, cw, ch));
         }
-        gx += cw;
+        gy += ch;
+        at += row.len();
     }
+    g.h = gy;
 }
 
 /// 이은 것은 당기고 가까운 것은 밀어 겹치지 않게 한다.
@@ -372,6 +368,11 @@ mod tests {
                 assert_eq!(
                     g.nodes.iter().filter(|x| x.item.is_some()).count() + g.lone.len(),
                     n
+                );
+                assert!(
+                    g.h < 90.0 * n as f64 + 400.0,
+                    "{n} {w} {asked} 너무 길다 {:.0}",
+                    g.h
                 );
                 for (i, a) in g.nodes.iter().enumerate() {
                     assert!(
