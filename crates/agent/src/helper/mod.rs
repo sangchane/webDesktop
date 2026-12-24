@@ -31,6 +31,9 @@ pub enum Cmd {
 /// 03 상수 표 — 처음 연결까지, 또는 끊긴 채로 이만큼 지나면 세션을 끝낸다(캡처·인코딩·화면 복제를 놓는다).
 pub const SESSION_DEAD_SEC: u64 = 30;
 
+/// 화면 한 장을 보낸 뒤 다음 장까지 적어도 이만큼은 UDP 를 받는다.
+const RECV_GAP: Duration = Duration::from_millis(5);
+
 /// 세션 실을 띄운다. 끝나면(허브가 닫은 경우 빼고) session.end 를 out 으로 보낸다.
 /// out 의 세대 번호(gen)로 상주가 같은 세션의 앞 도우미가 늦게 보낸 글을 가려 버린다.
 pub fn start(
@@ -395,10 +398,14 @@ fn run(
             if let Some(t) = pending.iter().map(|p| p.1).min() {
                 next_frame = next_frame.min((t + every).max(now + Duration::from_millis(1)));
             }
+            // 한 장이 박자(33ms)보다 오래 걸려도 받을 틈을 남긴다 — 없으면 뷰어의 연결 확인에 답을 못 해 끊긴다(2026-12-25).
+            next_frame = next_frame.max(Instant::now() + RECV_GAP);
         }
 
         // 방금 쓴 화면·D-08 은 2단계(poll_output)에서야 나간다 — 기다리지 말고 바로 내보낸다(전엔 다음 박자까지 최대 33ms 묵음).
+        // 쓴 장은 시각을 넣어야(Timeout) 패킷이 된다 — 건너뛰면 쌓이다 write 가 오류를 낸다.
         if wrote {
+            rtc.handle_input(str0m::Input::Timeout(Instant::now()))?;
             continue;
         }
 

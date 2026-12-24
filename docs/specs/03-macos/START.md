@@ -82,7 +82,12 @@
 
 **2026-12-24 고정 인증서 서명 검토**
 - 결론: 쓴다(사용자 2026-12-24 「다시 켜」). 지금 서명(ad-hoc)은 신원이 파일 해시라 빌드마다 바뀐다. 이 맥에 있는 「Apple Development」 인증서(2027-06-19 만료)로 서명하면 신원이 「식별자 + 인증서 이름」이 된다. 서로 다른 빌드 둘(release·debug)의 사본을 서명해 같은 신원임을 `codesign -v -R` 로 확인했다.
-- 2026-12-24 도는 에이전트에 적용하고 다시 켰다. 예상대로 `macos.permissions` 가 `screen:false input:false` — 사용자가 한 번 다시 켜야 한다. 그 뒤 다시 빌드해도 권한이 남는지는 다음 빌드에서 확인한다.
+- 도는 에이전트에 적용했다. 처음 한 번은 두 권한을 다시 켰고, 그 뒤 새로 빌드해 같은 인증서로 서명하니 화면 기록 권한이 그대로 남았다(2026-12-25).
 - 순서: `cargo build -p agent --release` → `codesign --force --sign "Apple Development" --identifier com.webdesktop.agent target/release/webdesktop-agent` → 위의 `launchctl bootout`·`bootstrap` → 시스템 설정에서 두 권한을 뺐다가 다시 넣기 → 다시 `bootout`·`bootstrap`.
 - 인증서 이름에 사용자 메일이 들어 있어 서명한 파일은 남에게 주지 않는다(배포는 Developer ID + 공증, 위 남은 일 ②).
 - `agent.test` 는 `AGENT_TARGET_DIR` 로 다른 폴더에 빌드한다 — 그냥 `AGENT_PROFILE=release` 로 돌리면 상주 에이전트 파일을 덮어쓴다.
+
+**2026-12-25 바쁜 맥에서 접속이 끊김 — 고침**
+- 증상: 연결됨 뒤 화면이 안 나오고 15~30초 뒤 뷰어가 실패로 끝내거나, 에이전트가 `session.failed … Consecutive calls to write()` 로 끝난다.
+- 원인: 한 장 압축이 33ms 를 넘으면 `helper/mod.rs` 고리가 다음 장으로 바로 넘어가 str0m 에 시각을 넣는 일과 UDP 받기를 건너뛰었다. 장은 512개까지 쌓이고 뷰어의 연결 확인에 답을 못 한다.
+- 확인: 압축을 일부러 50ms 늦추면 옛 코드는 30초 동안 화면 0장, 고친 코드는 화면이 나오고 입력 반영 0.8~1.2초.
