@@ -8,6 +8,7 @@ use worker::{SqlStorage, SqlStorageValue as V};
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_init.sql")),
     (2, include_str!("../migrations/0002_vault.sql")),
+    (3, include_str!("../migrations/0003_kvm.sql")),
 ];
 
 /// 아직 적용하지 않은 마이그레이션만 (두 번째 실행은 0개).
@@ -297,6 +298,57 @@ impl Store {
                 i64::from(s.new_session_used).into(),
                 id.into(),
             ],
+        )?;
+        Ok(())
+    }
+}
+
+/// 함께 쓰기 배치(FR-026) 한 줄. 두 기기 칸이 비면 꺼짐.
+#[derive(Debug, Clone, Deserialize)]
+pub struct KvmRow {
+    pub link_id: String,
+    pub left_id: Option<String>,
+    pub right_id: Option<String>,
+    pub up: i64,
+}
+
+impl KvmRow {
+    pub fn layout(&self) -> Option<proto::KvmLayout> {
+        Some(proto::KvmLayout {
+            left: self.left_id.clone()?,
+            right: self.right_id.clone()?,
+        })
+    }
+}
+
+impl Store {
+    pub fn kvm_get(&self) -> worker::Result<Option<KvmRow>> {
+        Ok(self
+            .0
+            .exec(
+                "SELECT link_id, left_id, right_id, up FROM kvm WHERE id = 1",
+                None,
+            )?
+            .to_array::<KvmRow>()?
+            .pop())
+    }
+
+    pub fn kvm_put(&self, link_id: &str, l: Option<&proto::KvmLayout>) -> worker::Result<()> {
+        self.0.exec(
+            "INSERT OR REPLACE INTO kvm (id, link_id, left_id, right_id, up) VALUES (1, ?, ?, ?, 0)",
+            vec![
+                link_id.into(),
+                l.map(|l| l.left.as_str()).into(),
+                l.map(|l| l.right.as_str()).into(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn kvm_up(&self, up: bool) -> worker::Result<()> {
+        self.0.exec(
+            "UPDATE kvm SET up = ? WHERE id = 1",
+            vec![i64::from(up).into()],
         )?;
         Ok(())
     }

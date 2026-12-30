@@ -31,6 +31,7 @@
 | E-06 | GET `wss://webdesktop-hub…/ws/viewer?ticket=` (WebSocket, 허브 Worker) | E-13 입장권 + 첫 메시지 `{t:"viewer.hello", viewer_id, proto, now(뷰어 시각 ms)}` | 아래 WS 메시지 | `unauthorized`(입장권 없음·만료·사용됨) | 입장권 |
 | E-13 | POST `/api/ws-ticket` (app Worker) | `{viewer_id}` | `{ticket, hub_ws_url, expires_at}` — 1회용, WS_TICKET_TTL_SEC. `hub_ws_url` 은 `wss://…/ws/viewer`, 뷰어가 `?ticket=` 를 붙인다 | `unauthorized` | Access |
 | E-14 | GET `/api/vault` · PATCH `/api/vault/{item,inbox,meta}/<id>`(meta 는 `all`·`run`) · PUT·GET `/api/vault/pic/{item,inbox}/<id>/<n>` (app Worker). PC 도구는 허브 `/agent/vault…` 로 같은 길 | PATCH 는 바꿀 칸만 든 JSON, PUT 은 JPEG·PNG·WebP | `Vault` · 고친 줄 · `{pic}` — 꼴은 `proto::vault` | `unauthorized`·`bad_request`·`not_found`·`too_large` | Access, PC 는 `Bearer VAULT_TOKEN` |
+| E-15 | GET·POST `/api/kvm` (app Worker) | POST `{layout:{left,right}}` (기기 id 둘, 책상에 놓인 차례) 또는 `{layout:null}`(끄기) | `{layout, up}` | `bad_request`, `not_found`, `device_revoked` | Access |
 | E-07 | POST `/api/sessions` | `{device_id, viewer_id}` | `{session_id, ice_servers:[stun, turn{urls,username,credential}]}` — 새 세션 201, 같은 뷰어의 열린 세션 200. TURN 자격 발급 실패는 500 `internal` | `device_offline`, `device_revoked`, `not_found` | Access |
 | E-08 | DELETE `/api/devices/{id}` | — | 204 | `not_found` | Access |
 | E-09 | GET `/api/access-log?before=` | — | `{items:[{session_id,device_id,viewer_id,viewer_ua,path,click_to_first_frame_ms,latency_p50_ms,reconnect_count,reconnect_ms_max,reconnect_ms[],restarts,new_session_used,encoder,started_at,ended_at,end_reason}], next}` | — | Access |
@@ -56,6 +57,11 @@ WebSocket 메시지 (`t` 필드로 구분, 전부 `proto` 정의)
 | M-12 | 에이전트→허브 | `vpn.path` | peer_device_id, path(direct/relay), rtt_ms | `vpn_link` 저장 → E-02·M-01 로 목록 표시(FR-018) |
 | M-14 | 뷰어→허브→에이전트 | `panel.do` | req_id, device_id, viewer_id(허브가 연결 값으로 덮음), action(고정 17개), text(paste 만, PANEL_TEXT_MAX), at(누른 시각 ms — 허브가 자기 시계로 바꿔 넘김, PANEL_WAIT_SEC 넘으면 허브·에이전트가 버림) | 화면 없이 조작(FR-024). 기기가 없으면 허브가 `offline` 으로 답함 |
 | M-15 | 에이전트→허브→누른 뷰어 | `panel.done` | req_id, device_id, viewer_id, error(offline·locked·no_permission·not_installed·empty·too_long·busy·failed 또는 없음), text(copy 만) | 결과(FR-024). 글은 로그·저장소에 남기지 않음 |
+| M-16 | 허브→에이전트 | `kvm.link` / `kvm.off` | link_id, side(옆 컴퓨터가 있는 쪽), offerer(왼쪽 기기) / — | 함께 쓰기 잇기·끄기(FR-026). 배치를 바꿀 때와 두 기기 중 하나가 붙을 때. 같은 link_id 면 이미 이어진 쪽은 그대로 |
+| M-17 | 에이전트→허브→옆 에이전트 | `kvm.signal` | link_id, sdp(후보 포함) | offer·answer. 지금 배치의 두 기기·지금 link_id 만 건넨다. 저장 안 함 |
+| M-18 | 에이전트(offerer)→허브 | `kvm.up` | link_id, up | 이어짐·끊김 |
+| M-19 | 에이전트↔에이전트 (DataChannel `input` 순서대로, `move` 재전송 없음) | `hello` `beat` `enter` `leave` `stop` `in` | hello: w, h / in: D-01~03 의 입력 | 허브를 지나지 않는다 |
+| M-20 | 허브→뷰어 | `kvm.state` | state{layout, up} | 배치·이어짐이 바뀜 |
 
 DataChannel 메시지 (뷰어↔도우미, JSON 글 `{t:…}` — DL-12, `proto` 정의)
 | ID | 채널 | 종류 | 필드 | 쓰임 |
@@ -217,5 +223,6 @@ erDiagram
 | FR-015 | M-06, M-10, E-09 |
 | FR-016 | E-08 |
 | FR-024 | M-14, M-15 |
+| FR-026 | E-15, M-16~M-20 |
 | FR-017 | M-07, E-10 |
 | FR-018 | M-08, M-11, M-12, E-02 `vpn_links` |

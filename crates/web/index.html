@@ -106,6 +106,16 @@
     .pk.wide.danger { flex-grow: 1; }
     .pk.wide svg { width: 20px; height: 20px; }
 
+    /* 마우스·키보드 함께 쓰기(FR-026) — 옆 컴퓨터가 놓인 쪽. */
+    .kvm { display: grid; gap: 8px; padding: 16px; border-radius: 14px; background: var(--s1); }
+    .kvm h2 { font-size: 16px; }
+    .kvm p { font-size: 14px; word-break: keep-all; overflow-wrap: anywhere; }
+    .kvm select { height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--s2); color: var(--ink); font: inherit; }
+    .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 12px; background: var(--bg); }
+    .seg button { height: 44px; border-radius: 9px; color: var(--mut); font-weight: 600; }
+    .seg button.on { background: var(--os); color: var(--on-os); }
+    .seg button:enabled:active { filter: brightness(1.2); }
+
     /* 아래에서 뜨는 카드 — 권한 요청(FR-023)·클립보드. 원격 화면 위에도 뜬다. */
     .card { position: fixed; left: max(8px, var(--l)); right: max(8px, var(--r)); bottom: max(8px, var(--b)); max-width: 544px; max-height: calc(100dvh - 16px); overflow: auto; margin: 0 auto; z-index: 20;
             display: grid; gap: 12px; padding: 16px; border-radius: 20px; background: var(--s1); box-shadow: 0 0 0 1px var(--line); }

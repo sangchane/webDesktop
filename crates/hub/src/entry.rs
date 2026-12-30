@@ -7,9 +7,9 @@ use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL
 use base64::Engine;
 use proto::{
     parse, AccessLog, AccessLogItem, Device, EndReason, EnrollCode, EnrollReq, EnrollResp,
-    ErrorType, IceServer, InstallLinks, Os, Perm, SessionReq, SessionResp, Validate, WsMsg,
-    WsTicket, WsTicketReq, ACCESS_LOG_DAYS, ACCESS_LOG_PAGE, PROTO_MAJOR, REG_CODE_LEN,
-    VIEWER_UA_MAX, WS_MSG_MAX_BYTES,
+    ErrorType, IceServer, InstallLinks, KvmReq, KvmState, Os, Perm, SessionReq, SessionResp, Side,
+    Validate, WsMsg, WsTicket, WsTicketReq, ACCESS_LOG_DAYS, ACCESS_LOG_PAGE, PROTO_MAJOR,
+    REG_CODE_LEN, VIEWER_UA_MAX, WS_MSG_MAX_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -328,6 +328,11 @@ impl Hub {
             (Method::Post, "/api/enroll-codes") => self.new_code(&cfg, now_ms).map_err(internal),
             (Method::Get, "/api/devices") => self.devices(now_ms).map_err(internal),
             (Method::Get, "/api/access-log") => self.access_log(&req, now_ms),
+            (Method::Get, "/api/kvm") => {
+                let s = self.kvm_state().map_err(internal)?;
+                json_status(&s, 200).map_err(internal)
+            }
+            (Method::Post, "/api/kvm") => self.kvm_set(req, now_ms).await,
             (Method::Post, "/api/ws-ticket") => self.ticket(req, &cfg, now_ms).await,
             (Method::Post, "/api/sessions") => self.open_session(req, &cfg, now_ms).await,
             (Method::Get, "/ws/viewer") => self.viewer_ws(&req, now_ms),
@@ -632,6 +637,7 @@ impl Hub {
         log("info", "agent.connected", json!({ "device_id": device_id }));
         // 인증이 끝난 뒤에만 — 에이전트는 이걸 받고 기다리는 권한 요청을 다시 낸다(재접속 사이 붙은 뷰어용).
         let _ = ws.send(&WsMsg::AskSync {});
+        self.kvm_hello(&device_id)?;
         self.push_status(&device_id, true, t)
     }
 
@@ -646,6 +652,137 @@ impl Hub {
             self.store.device_seen(&id, t)?;
             log("info", "agent.disconnected", json!({ "device_id": id }));
             self.push_status(&id, false, t)?;
+            // 왼쪽 기기가 꺼지면 「끊김」을 알릴 쪽이 없다.
+            let layout = self.store.kvm_get()?.and_then(|r| r.layout());
+            if layout.is_some_and(|l| l.left == id || l.right == id) {
+                self.store.kvm_up(false)?;
+                self.kvm_push()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 마우스·키보드 함께 쓰기(FR-026) — 허브는 배치를 갖고 두 에이전트를 이어 주기만 한다. 입력은 허브를 지나지 않는다.
+impl Hub {
+    fn kvm_state(&self) -> Result<KvmState> {
+        let row = self.store.kvm_get()?;
+        let layout = row.as_ref().and_then(|r| r.layout());
+        // 꺼진 기기가 「끊김」을 못 알리고 갔을 수 있다 — 둘 다 붙어 있을 때만 이어짐으로.
+        let up = row.is_some_and(|r| r.up != 0)
+            && layout.as_ref().is_some_and(|l| {
+                self.agent_for(&l.left).is_some() && self.agent_for(&l.right).is_some()
+            });
+        Ok(KvmState { layout, up })
+    }
+
+    fn kvm_push(&self) -> Result<KvmState> {
+        let state = self.kvm_state()?;
+        for (v, _) in self.viewers() {
+            let _ = v.send(&WsMsg::KvmState {
+                state: state.clone(),
+            });
+        }
+        Ok(state)
+    }
+
+    /// E-15 — 배치를 바꾸고 두 에이전트에 알린다. 빠진 기기에는 끄라고.
+    async fn kvm_set(
+        &self,
+        mut req: Request,
+        now_ms: i64,
+    ) -> std::result::Result<Response, ErrorType> {
+        let r: KvmReq = read_body(&mut req).await?;
+        for id in r.layout.iter().flat_map(|l| [&l.left, &l.right]) {
+            let d = self.store.device_get(id).map_err(internal)?;
+            if d.ok_or(ErrorType::NotFound)?.revoked_at.is_some() {
+                return Err(ErrorType::DeviceRevoked);
+            }
+        }
+        let old = self.store.kvm_get().map_err(internal)?;
+        let link_id = service::uuid_v7(now_ms, &random::<10>());
+        self.store
+            .kvm_put(&link_id, r.layout.as_ref())
+            .map_err(internal)?;
+        log("info", "kvm.set", json!({ "on": r.layout.is_some() }));
+        let new = r.layout.iter().flat_map(|l| [&l.left, &l.right]);
+        let old = old.and_then(|o| o.layout());
+        let mut ids: Vec<&String> = new
+            .chain(old.iter().flat_map(|l| [&l.left, &l.right]))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        for id in ids {
+            self.kvm_tell(id).map_err(internal)?;
+        }
+        let state = self.kvm_push().map_err(internal)?;
+        json_status(&state, 200).map_err(internal)
+    }
+
+    /// 이 기기가 지금 할 일(잇기·끄기)을 보낸다. 한 번도 켠 적이 없으면 아무것도.
+    fn kvm_tell(&self, device_id: &str) -> Result<()> {
+        let (Some(row), Some(ws)) = (self.store.kvm_get()?, self.agent_for(device_id)) else {
+            return Ok(());
+        };
+        let msg = match row.layout() {
+            Some(l) if l.left == device_id || l.right == device_id => {
+                let left = l.left == device_id;
+                WsMsg::KvmLink {
+                    link_id: row.link_id,
+                    side: if left { Side::Right } else { Side::Left },
+                    offerer: left,
+                }
+            }
+            _ => WsMsg::KvmOff {},
+        };
+        let _ = ws.send(&msg);
+        Ok(())
+    }
+
+    /// 에이전트가 붙었다 — 그 기기와, 기다리던 옆 기기에 알린다(같은 link_id 라 이어진 쪽은 거른다).
+    fn kvm_hello(&self, device_id: &str) -> Result<()> {
+        let layout = self.store.kvm_get()?.and_then(|r| r.layout());
+        if layout.as_ref().is_some_and(|l| l.left == device_id) {
+            // 새로 켜졌으면 앞 「이어짐」은 옛말 — 아직 이어져 있으면 kvm.up 을 다시 보낸다.
+            self.store.kvm_up(false)?;
+        }
+        self.kvm_tell(device_id)?;
+        if let Some(l) = layout {
+            if l.left == device_id {
+                self.kvm_tell(&l.right)?;
+            } else if l.right == device_id {
+                self.kvm_tell(&l.left)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 에이전트의 kvm.signal·kvm.up — 지금 배치의 두 기기끼리만.
+    fn kvm_agent(&self, device_id: &str, msg: WsMsg) -> Result<()> {
+        let Some(row) = self.store.kvm_get()? else {
+            return Ok(());
+        };
+        let Some(l) = row.layout() else {
+            return Ok(());
+        };
+        let peer = match device_id {
+            d if d == l.left => &l.right,
+            d if d == l.right => &l.left,
+            _ => return Ok(()),
+        };
+        match &msg {
+            WsMsg::KvmSignal { link_id, .. } if *link_id == row.link_id => {
+                if let Some(a) = self.agent_for(peer) {
+                    let _ = a.send(&msg);
+                }
+            }
+            WsMsg::KvmUp { link_id, up } if *link_id == row.link_id => {
+                log("info", "kvm.up", json!({ "up": up }));
+                self.store.kvm_up(*up)?;
+                self.kvm_push()?;
+            }
+            // 배치를 바꾸기 전 연결이 늦게 보낸 것.
+            _ => {}
         }
         Ok(())
     }
@@ -1144,6 +1281,9 @@ impl Hub {
                     },
                 );
                 return Ok(());
+            }
+            m @ (WsMsg::KvmSignal { .. } | WsMsg::KvmUp { .. }) => {
+                return self.kvm_agent(device_id, m);
             }
             _ => {}
         }

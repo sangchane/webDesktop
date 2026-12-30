@@ -91,3 +91,17 @@
 - 증상: 연결됨 뒤 화면이 안 나오고 15~30초 뒤 뷰어가 실패로 끝내거나, 에이전트가 `session.failed … Consecutive calls to write()` 로 끝난다.
 - 원인: 한 장 압축이 33ms 를 넘으면 `helper/mod.rs` 고리가 다음 장으로 바로 넘어가 str0m 에 시각을 넣는 일과 UDP 받기를 건너뛰었다. 장은 512개까지 쌓이고 뷰어의 연결 확인에 답을 못 한다.
 - 확인: 압축을 일부러 50ms 늦추면 옛 코드는 30초 동안 화면 0장, 고친 코드는 화면이 나오고 입력 반영 0.8~1.2초.
+
+### 2026-12-30 — 맥에서 이어서 할 일: 마우스·키보드 함께 쓰기 (Windows 세션이 남김)
+목표 7, `docs/specs/08-share-input/SPEC.md`, DL-30. 맥 코드(`platform/macos/hook.rs`, `inject.rs` 숫자패드·한/영)는 Windows 에서 형 검사(`cargo check --target aarch64-apple-darwin`)만 했다. 맥에서 빌드하거나 돌린 적이 없다.
+
+**순서**
+1. `git pull --rebase` → `cargo build -p agent --release` → `cargo clippy -p agent --all-targets -- -D warnings` → `cargo test -p agent -- --skip mouse_move_reaches_macos`(`kvm` 시험은 마우스를 건드리지 않는다).
+2. 같은 인증서로 서명한 뒤 launchd 에 다시 등록한다(위 「고정 인증서 서명」 — `kickstart -k` 는 안 된다): `codesign --force --sign "Apple Development" --identifier com.webdesktop.agent target/release/webdesktop-agent` → `launchctl bootout gui/$(id -u)/com.webdesktop.agent` → `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.webdesktop.agent.plist`. 화면 기록 권한은 남는다(2026-12-25 확인). 손쉬운 사용이 빠졌으면 사용자가 다시 켠다.
+3. 웹앱 첫 화면 「마우스·키보드 함께 쓰기」에서 쪽을 고른다 → 「이어졌습니다」. 안 되면 맥 로그의 `kvm.*`: `kvm.hook_failed` 는 손쉬운 사용 권한, `kvm.failed` 는 이유 그대로, 신호는 오가는데 이어지지 않으면 로컬 네트워크 권한(시스템 설정)이나 방화벽(UDP).
+
+**실제 두 컴퓨터에서 볼 것(SC-016 — 사용자가 쓰면서)**
+- 비상 단축키부터: 넘어간 뒤 Ctrl+Option+Esc 로 돌아오는가, 양쪽 자판에서.
+- 맥 커서: 넘어간 동안 멈춰 있고, 돌아오면 끝에서 다시 움직이는가(`CGAssociateMouseAndMouseCursorPosition`).
+- 한/영: Windows 자판의 한/영 → 맥 Ctrl+Space(「이전 입력 소스」 단축키가 켜져 있어야), 맥 Caps Lock → Windows 한/영.
+- 휠 방향·속도, 끌기, 두 번 누르기.

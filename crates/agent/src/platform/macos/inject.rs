@@ -54,6 +54,19 @@ pub fn key(hid: u16) -> Option<u16> {
         0x50 => 0x7B, // ←
         0x51 => 0x7D, // ↓
         0x52 => 0x7E, // ↑
+        // 숫자패드(실제 자판 — FR-026).
+        0x53 => 0x47,
+        0x54 => 0x4B,
+        0x55 => 0x43,
+        0x56 => 0x4E,
+        0x57 => 0x45,
+        0x58 => 0x4C,
+        0x59..=0x61 => {
+            const PAD: [u16; 9] = [0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5B, 0x5C];
+            PAD[(hid - 0x59) as usize]
+        }
+        0x62 => 0x52,
+        0x63 => 0x41,
         0x64 => 0x0A, // ISO § 자리
         0x65 => 0x6E, // 메뉴 키
         0xE0 => 0x3B, // 왼 Control
@@ -244,6 +257,13 @@ impl Injector {
             Input::Key {
                 hid_usage, down, ..
             } => {
+                // 한/영(FR-026) — 맥의 기본 「이전 입력 소스」 단축키 Ctrl+Space 로.
+                if *hid_usage == 0x90 {
+                    if *down {
+                        chord(&[0xE0, 0x2C]);
+                    }
+                    return;
+                }
                 let Some(code) = key(*hid_usage) else {
                     tracing::warn!(event = "input.unknown_key", hid = hid_usage);
                     return;
@@ -351,8 +371,8 @@ mod tests {
         assert_eq!(key(0x4C), Some(0x75)); // 앞 지우기
         assert_eq!(key(0x52), Some(0x7E)); // 위
         assert_eq!(key(0xE3), Some(0x37)); // 왼 Command
-                                           // 웹앱 hid_usage 가 내는 범위 전부(숫자패드·한/영은 안 보냄).
-        for h in (0x04..=0x52).chain([0x64, 0x65]).chain(0xE0..=0xE7) {
+                                           // 웹앱 hid_usage 가 내는 범위와 실제 자판의 숫자패드 전부.
+        for h in (0x04..=0x65).chain(0xE0..=0xE7) {
             assert!(key(h).is_some(), "HID {h:#x}");
         }
         assert_eq!(key(0x90), None);

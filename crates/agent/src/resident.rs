@@ -1,5 +1,5 @@
 //! 상주 계층 — 설정·기기 키·등록(E-04)·허브 서명 WS(E-05)·재접속 (04 「코드 구조」 resident).
-use crate::{ask, helper, panel, platform};
+use crate::{ask, helper, kvm, panel, platform};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
@@ -414,6 +414,7 @@ pub async fn run(cfg: &Config, key: &SigningKey) -> Stop {
     let mut sessions = Sessions::new();
     let mut asks = ask::Asks::new();
     let mut panel = panel::Panel::new();
+    let mut kvm = kvm::Kvm::new();
     // 시험은 WEBDESKTOP_ASK_PORT 로 사용자 에이전트와 겹치지 않게.
     let port = std::env::var("WEBDESKTOP_ASK_PORT")
         .ok()
@@ -421,7 +422,7 @@ pub async fn run(cfg: &Config, key: &SigningKey) -> Stop {
         .unwrap_or(proto::ASK_PORT);
     tokio::spawn(ask::serve(port, asks.tx.clone()));
     loop {
-        match connect(cfg, key, &mut sessions, &mut asks, &mut panel).await {
+        match connect(cfg, key, &mut sessions, &mut asks, &mut panel, &mut kvm).await {
             Outcome::Stop(s) => return s,
             Outcome::Retry { healthy, why } => {
                 if healthy {
@@ -438,6 +439,7 @@ pub async fn run(cfg: &Config, key: &SigningKey) -> Stop {
                         Some(ev) = asks.rx.recv() => asks.offline(ev),
                     }
                 }
+                kvm.offline();
                 wait = next_wait(wait);
             }
         }
@@ -450,6 +452,7 @@ async fn connect(
     sessions: &mut Sessions,
     asks: &mut ask::Asks,
     panel: &mut panel::Panel,
+    kvm: &mut kvm::Kvm,
 ) -> Outcome {
     let beat = Duration::from_secs(proto::AGENT_HEARTBEAT_SEC);
     let silent = Duration::from_secs(proto::OFFLINE_DETECT_SEC);
@@ -512,6 +515,12 @@ async fn connect(
                     return Outcome::Retry { healthy, why: e.to_string() };
                 }
             }
+            Some(m) = kvm.rx.recv() => {
+                let m = serde_json::to_string(&m).expect("WsMsg 직렬화");
+                if let Err(e) = ws.send(Message::text(m)).await {
+                    return Outcome::Retry { healthy, why: e.to_string() };
+                }
+            }
             Some(ev) = asks.rx.recv() => {
                 if let Some(m) = asks.on_ev(ev, &cfg.device_id) {
                     let m = serde_json::to_string(&m).expect("WsMsg 직렬화");
@@ -558,6 +567,7 @@ async fn connect(
                             }
                         }
                     }
+                    Ok(m @ (WsMsg::KvmLink { .. } | WsMsg::KvmOff {} | WsMsg::KvmSignal { .. })) => kvm.on_hub(m),
                     Ok(m) => sessions.on_hub(m),
                     Err(kind) => warn!(event = "hub.bad_msg", kind = ?kind),
                 },

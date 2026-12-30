@@ -6,6 +6,7 @@ mod hangul;
 mod hub;
 mod input;
 mod keys;
+mod kvm;
 mod list;
 mod measure;
 mod panel;
@@ -65,6 +66,8 @@ pub struct AppState {
     pub presses: RwSignal<Vec<panel::Press>>,
     pub clip: RwSignal<Option<panel::Clip>>,
     pub toast: RwSignal<Option<ui::Toast>>,
+    /// FR-026 마우스·키보드 함께 쓰기 — None 이면 아직 모름.
+    pub kvm: RwSignal<Option<proto::KvmState>>,
 }
 
 fn main() {
@@ -105,7 +108,7 @@ fn refresh(st: AppState) {
 }
 
 fn on_msg(st: AppState, m: WsMsg) {
-    if ask::on_hub(st, &m) || panel::on_hub(st, &m) {
+    if ask::on_hub(st, &m) || panel::on_hub(st, &m) || kvm::on_hub(st, &m) {
         return;
     }
     match m {
@@ -152,13 +155,19 @@ fn App() -> impl IntoView {
         presses: RwSignal::new(vec![]),
         clip: RwSignal::new(None),
         toast: RwSignal::new(None),
+        kvm: RwSignal::new(None),
     };
     provide_context(st);
     session::close_on_pagehide();
     refresh(st);
     hub::start(
         Rc::new(move |m| on_msg(st, m)),
-        Rc::new(move |s| st.hub.set(Some(s))),
+        Rc::new(move |s| {
+            if s.is_ok() {
+                kvm::load(st);
+            }
+            st.hub.set(Some(s));
+        }),
     );
     // ?bench=N — 목록에 오면 열 수 있는 첫 기기를 저절로 연다. 닫고 돌아오는 것은 remote.rs.
     Effect::new(move |_| {

@@ -1,6 +1,6 @@
 // 에이전트 시험 (tasks T8·T9) — 실제 에이전트 실행 파일을 로컬 허브에 등록하고 목록에서 「켜짐」을 본다.
 // T9: 시험 브라우저가 뷰어가 되어 이 PC 의 실제 화면(DXGI → H.264)을 받고, 입력 채널로 보낸 입력에 input.applied 가 오는지 본다.
-// 주의: 에이전트는 이 PC 에 진짜 입력을 넣는다 — 시험은 호스트에 효과가 없는 키(HID 0x90, 표에 없음)만 보낸다.
+// 주의: 에이전트는 이 PC 에 진짜 입력을 넣는다 — 시험은 호스트에 효과가 없는 키(HID 0x94, 표에 없음)만 보낸다.
 // 실행: node --test tools/agent.test.mjs  (처음엔 Worker·에이전트를 빌드하느라 몇 분 걸린다)
 // 맥: AGENT_PROFILE=release AGENT_TARGET_DIR=<임시 폴더> 를 앞에 붙인다 — 디버그판은 레티나 화면을 제때 압축하지 못해 비트레이트 줄에서 실패한다.
 import { test, before, after } from 'node:test';
@@ -186,7 +186,7 @@ test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, �
     const r = await page.evaluate(async (seq) => {
       await new Promise((ok) => setTimeout(ok, 300));
       const t0 = performance.now();
-      window.input.send(JSON.stringify({ t: 'key', seq, hid_usage: 0x90, down: true }));
+      window.input.send(JSON.stringify({ t: 'key', seq, hid_usage: 0x94, down: true }));
       for (;;) {
         const a = window.applied.find((a) => a.seq === seq);
         if (a) return { a, ms: performance.now() - t0 };

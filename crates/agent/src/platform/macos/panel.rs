@@ -31,7 +31,7 @@ extern "C" {
     fn CGSessionCopyCurrentDictionary() -> *mut CFDictionary;
 }
 
-fn locked() -> bool {
+pub fn locked() -> bool {
     // SAFETY: Copy 규칙 — 받은 사전은 CFRetained 가 놓는다. 키·값 꼴은 CGSession 문서(CFString → CF 값).
     let Some(d) = std::ptr::NonNull::new(unsafe { CGSessionCopyCurrentDictionary() }) else {
         return true; // 화면 세션이 없다(로그인 창).

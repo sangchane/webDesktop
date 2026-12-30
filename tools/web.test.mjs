@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { chromium } from 'playwright';
-import { ROOT, APP, jwt, hub, agentKey, enrollBody, connectAgent, startStack, stopStack } from './stack.mjs';
+import { ROOT, APP, api, jwt, hub, agentKey, enrollBody, connectAgent, until, startStack, stopStack } from './stack.mjs';
 
 const UI_CHECK =
   process.env.UI_CHECK ?? join(homedir(), '.claude/plugins/cache/sangchane/dev/1.19.0/skills/ui/scripts/ui-check.mjs');
@@ -513,6 +513,30 @@ test('패널: 화면을 열지 않고 누르면 에이전트로 가고, 결과�
   assert.equal(toAgent.filter((m) => m.t === 'session.start').length, started, '세션을 열지 않았다');
 });
 
+test('마우스·키보드 함께 쓰기: 둘째 컴퓨터가 있으면 놓인 쪽을 고르고, 두 에이전트에 가고, 끈다 (FR-026)', async () => {
+  const { body: code } = await api('/api/enroll-codes', { method: 'POST' });
+  const key = agentKey();
+  const { body: r } = await hub('/agent/enroll', { method: 'POST', body: enrollBody(code.code, key.pub, '맥북') });
+  const mac = await connectAgent(r.device_id, key, { ip: 'kvm-x' });
+  await desk.getByRole('button', { name: '목록' }).click(); // 앞 시험에서 폰에 넘긴 화면
+  const box = desk.getByLabel('마우스·키보드 함께 쓰기');
+  await box.waitFor();
+  assert.equal(await box.getByRole('button', { name: '끄기' }).getAttribute('aria-pressed'), 'true', '기본은 꺼짐');
+  await box.getByRole('button', { name: '오른쪽' }).click();
+  const l = await until(mac, (m) => m.t === 'kvm.link');
+  assert.deepEqual([l.side, l.offerer], ['left', false], '맥에서 보면 PC 는 왼쪽');
+  const mine = await eventually(() => toAgent.find((m) => m.t === 'kvm.link'), 'PC 에 kvm.link');
+  assert.equal(mine.offerer, true);
+  await box.getByText('잇는 중').waitFor();
+  send({ t: 'kvm.up', link_id: l.link_id, up: true });
+  await box.getByText('이어졌습니다').waitFor();
+  for (const [p, name] of [[desk, 'kvm'], [phone, 'kvm-phone']]) await snapshot(p, name);
+  await box.getByRole('button', { name: '끄기' }).click();
+  await until(mac, (m) => m.t === 'kvm.off');
+  await box.getByText('마우스 하나로').waitFor();
+  mac.ws.close();
+});
+
 test('?bench=3 — 저절로 3번 열고, 앞 2번은 닫고, 마지막은 열어 둔다 (SC-002 시험)', async () => {
   const n0 = toAgent.filter((m) => m.t === 'session.start').length;
   const page = await viewerPage();
@@ -527,7 +551,7 @@ test('?bench=3 — 저절로 3번 열고, 앞 2번은 닫고, 마지막은 열�
 });
 
 test('ui-check: 빈 목록·목록·기기 추가·가상 키보드·권한 요청 카드 (1440·390)', { skip: !existsSync(UI_CHECK) && 'ui-check 없음' }, () => {
-  for (const name of ['list-empty', 'list', 'home-phone', 'add', 'remote-vkbd', 'ask-phone']) {
+  for (const name of ['list-empty', 'list', 'home-phone', 'add', 'remote-vkbd', 'ask-phone', 'kvm', 'kvm-phone']) {
     try {
       const out = execFileSync('node', [UI_CHECK, join(OUT, `${name}.html`), '--out', join(OUT, 'shots')], { encoding: 'utf8' });
       assert.match(out, /ui-check passed/, out);

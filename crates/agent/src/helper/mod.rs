@@ -68,7 +68,7 @@ pub fn start(
 }
 
 /// 밖으로 나가는 길의 내 주소(패킷은 보내지 않는다 — 경로만 고른다).
-fn local_ip() -> std::io::Result<IpAddr> {
+pub(crate) fn local_ip() -> std::io::Result<IpAddr> {
     let s = UdpSocket::bind("0.0.0.0:0")?;
     s.connect("192.0.2.1:9")?; // TEST-NET-1(RFC 5737)
     Ok(s.local_addr()?.ip())

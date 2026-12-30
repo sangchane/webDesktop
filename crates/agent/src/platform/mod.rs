@@ -6,6 +6,8 @@ pub mod desktop;
 #[cfg(windows)]
 pub mod encode;
 #[cfg(windows)]
+pub mod hook;
+#[cfg(windows)]
 pub mod inject;
 #[cfg(windows)]
 pub mod panel;

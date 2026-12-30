@@ -396,6 +396,64 @@ test('빈도: 분당 60회를 넘으면 rate_limited', async () => {
   assert.equal(limited?.type, 'rate_limited');
 });
 
+// ---- FR-026 마우스·키보드 함께 쓰기 ----
+test('함께 쓰기: 배치를 정하면 두 에이전트에만 잇기가 가고, 신호는 둘 사이에서만, 끄면 멈춘다', async () => {
+  const add = async (name) => {
+    const { body: code } = await api('/api/enroll-codes', { method: 'POST', ip: 'kvm-x' });
+    const key = agentKey();
+    const { body: r } = await hub('/agent/enroll', { method: 'POST', body: enrollBody(code.code, key.pub, name), ip: 'kvm-x' });
+    assert.ok(r.device_id, '등록');
+    const join = async () => {
+      const a = await connectAgent(r.device_id, key, { ip: 'kvm-x' });
+      return a;
+    };
+    return { id: r.device_id, join, ws: await join() };
+  };
+  const [pc, mac, etc] = [await add('PC'), await add('맥'), await add('딴 기기')];
+  const ids = [pc.id, mac.id, etc.id];
+  for (let n = 0; n < 50 && (await api('/api/devices', { ip: 'kvm-poll' })).body.filter((d) => d.online && ids.includes(d.id)).length < 3; n++) await new Promise((r) => setTimeout(r, 100));
+  const v = await viewer('viewer-k');
+  assert.deepEqual((await api('/api/kvm', { ip: 'kvm-x' })).body, { layout: null, up: false });
+  const post = (layout) => api('/api/kvm', { method: 'POST', body: { layout }, ip: 'kvm-x' });
+  assert.equal((await post({ left: pc.id, right: pc.id })).status, 400, '자기 자신');
+  assert.equal((await post({ left: pc.id, right: 'nope' })).status, 404);
+  assert.equal((await api('/api/kvm', { method: 'POST', token: null, ip: 'kvm-y', body: { layout: null } })).status, 401);
+  assert.equal((await hub('/api/kvm', { ip: 'kvm-y' })).status, 404, '공개 허브 주소로는 못 바꾼다');
+
+  const layout = { left: pc.id, right: mac.id };
+  assert.deepEqual((await post(layout)).body, { layout, up: false });
+  const l = await until(pc.ws, (m) => m.t === 'kvm.link');
+  assert.deepEqual([l.side, l.offerer], ['right', true]);
+  assert.deepEqual(await until(mac.ws, (m) => m.t === 'kvm.link'), { t: 'kvm.link', link_id: l.link_id, side: 'left', offerer: false });
+  await until(v, (m) => m.t === 'kvm.state' && m.state.layout);
+
+  const sig = { t: 'kvm.signal', link_id: l.link_id, sdp: 'offer' };
+  send(pc.ws, sig);
+  assert.deepEqual(await until(mac.ws, (m) => m.t === 'kvm.signal'), sig);
+  send(etc.ws, { ...sig, sdp: '끼어들기' });
+  send(pc.ws, { ...sig, link_id: 'old' });
+  assert.ok(await quiet(mac.ws, (m) => m.t === 'kvm.signal'), '배치 밖 기기·옛 연결의 신호는 버린다');
+  assert.ok(await quiet(pc.ws, (m) => m.t === 'kvm.signal'));
+
+  send(pc.ws, { t: 'kvm.up', link_id: l.link_id, up: true });
+  await until(v, (m) => m.t === 'kvm.state' && m.state.up);
+  // 맥이 껐다 켜지면 같은 연결 이름으로 둘 다 다시 듣는다.
+  mac.ws.ws.close();
+  await until(v, (m) => m.t === 'kvm.state' && !m.state.up);
+  mac.ws = await mac.join();
+  assert.equal((await until(mac.ws, (m) => m.t === 'kvm.link')).link_id, l.link_id);
+  assert.equal((await until(pc.ws, (m) => m.t === 'kvm.link')).link_id, l.link_id);
+
+  mac.ws.ws.close();
+  assert.equal((await post(null)).body.layout, null);
+  await until(pc.ws, (m) => m.t === 'kvm.off');
+  mac.ws = await mac.join();
+  await until(mac.ws, (m) => m.t === 'kvm.off'); // 꺼져 있던 기기도 붙을 때 듣는다
+  assert.ok(await quiet(etc.ws, (m) => m.t.startsWith('kvm.')), '상관없는 기기는 조용');
+  for (const a of [pc, mac, etc]) a.ws.ws.close();
+  v.ws.close();
+});
+
 // ---- FR-025 보관함 ----
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const NEW = { title: '구조를 그림으로', name: 'archify', cat: 3, st: 1, found: '2026-12-24' };

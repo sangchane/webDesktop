@@ -6,7 +6,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
     MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
     MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
-    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_PAUSE,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, VK_HANGUL, VK_HANJA, VK_PAUSE,
 };
 
 /// 키 하나를 Windows 로 보내는 방법.
@@ -62,6 +62,19 @@ pub fn key(hid: u16) -> Option<Key> {
         0x50 => e(0x4B),
         0x51 => e(0x50),
         0x52 => e(0x48),
+        // 숫자패드(실제 자판 — FR-026).
+        0x53 => e(0x45),
+        0x54 => e(0x35),
+        0x55 => s(0x37),
+        0x56 => s(0x4A),
+        0x57 => s(0x4E),
+        0x58 => e(0x1C),
+        0x59..=0x61 => {
+            const PAD: [u16; 9] = [0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49];
+            s(PAD[(hid - 0x59) as usize])
+        }
+        0x62 => s(0x52),
+        0x63 => s(0x53),
         0x64 => s(0x56),
         0x65 => e(0x5D),
         0xE0 => s(0x1D),
@@ -72,6 +85,8 @@ pub fn key(hid: u16) -> Option<Key> {
         0xE5 => s(0x36),
         0xE6 => e(0x38),
         0xE7 => e(0x5C),
+        0x90 => Some(Key::Vk(VK_HANGUL)),
+        0x91 => Some(Key::Vk(VK_HANJA)),
         _ => None,
     }
 }
@@ -350,10 +365,11 @@ mod tests {
         assert_eq!(key(0x52), Some(Key::Scan(0x48, true))); // 위
         assert_eq!(key(0xE3), Some(Key::Scan(0x5B, true))); // 왼쪽 Win
         assert_eq!(key(0x48), Some(Key::Vk(VK_PAUSE)));
-        // 웹앱 hid_usage 가 내는 범위 전부(숫자패드·한/영은 안 보냄).
-        for h in (0x04..=0x52).chain([0x64, 0x65]).chain(0xE0..=0xE7) {
+        // 웹앱 hid_usage 가 내는 범위와 실제 자판의 숫자패드 전부.
+        for h in (0x04..=0x65).chain(0xE0..=0xE7) {
             assert!(key(h).is_some(), "HID {h:#x}");
         }
-        assert_eq!(key(0x90), None);
+        assert_eq!(key(0x90), Some(Key::Vk(VK_HANGUL)));
+        assert_eq!(key(0x94), None); // agent.test.mjs 가 「효과 없는 키」로 쓴다
     }
 }

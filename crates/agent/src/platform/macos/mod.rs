@@ -1,5 +1,6 @@
 //! macOS OS 호출 — 키 파일·자동 시작(LaunchAgent)·권한 요청 (SPEC 03). 캡처·입력은 하위 모듈.
 pub mod capture;
+pub mod hook;
 pub mod inject;
 pub mod panel;
 
@@ -14,6 +15,10 @@ pub mod desktop {
     use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID};
     use std::cell::Cell;
     use std::time::{Duration, Instant};
+
+    pub fn unlocked() -> bool {
+        !super::panel::locked()
+    }
 
     /// 사용자 활동을 이 간격마다 알린다 — 잠금 화면이 화면을 끄는 시간보다 짧게.
     const WAKE_EVERY: Duration = Duration::from_secs(5);

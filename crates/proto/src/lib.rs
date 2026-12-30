@@ -49,6 +49,13 @@ pub const PANEL_TEXT_MAX: usize = 10_000;
 pub const PANEL_WAIT_SEC: u32 = 6;
 pub const PANEL_PENDING_MAX: usize = 8;
 
+/// 03 상수 표 — 마우스·키보드 함께 쓰기(FR-026, DL-30).
+/// 서로 살아 있음을 알리는 간격과, 이만큼 조용하면 커서를 제자리로 돌리는 시한.
+pub const KVM_BEAT_MS: u64 = 300;
+pub const KVM_SILENT_MS: u64 = 1500;
+/// 화면 끝에서 이만큼 더 밀어야 넘어간다 — 끝에 있는 스크롤 막대를 잡다가 넘어가지 않게.
+pub const KVM_PUSH_PX: f64 = 50.0;
+
 /// E-05 서명 대상 = nonce 글자 바이트 ‖ device_id 글자 바이트. 허브·에이전트가 같은 함수를 쓴다.
 pub fn auth_message(nonce: &str, device_id: &str) -> Vec<u8> {
     [nonce.as_bytes(), device_id.as_bytes()].concat()
@@ -469,6 +476,25 @@ pub enum WsMsg {
         error: Option<PanelError>,
         text: Option<String>,
     },
+    /// FR-026 허브→에이전트: 옆 컴퓨터와 이어라. side = 옆 컴퓨터가 있는 쪽, offerer 가 먼저 offer 를 낸다.
+    #[serde(rename = "kvm.link")]
+    KvmLink {
+        link_id: String,
+        side: Side,
+        offerer: bool,
+    },
+    /// FR-026 허브→에이전트: 함께 쓰기를 껐다.
+    #[serde(rename = "kvm.off")]
+    KvmOff {},
+    /// FR-026 에이전트→허브→옆 에이전트: offer 또는 answer(받는 쪽이 자기 역할로 안다). 후보는 SDP 안에 있다.
+    #[serde(rename = "kvm.signal")]
+    KvmSignal { link_id: String, sdp: String },
+    /// FR-026 offerer→허브: 이어짐·끊김.
+    #[serde(rename = "kvm.up")]
+    KvmUp { link_id: String, up: bool },
+    /// FR-026 허브→뷰어: 배치나 이어짐이 바뀌었다.
+    #[serde(rename = "kvm.state")]
+    KvmState { state: KvmState },
     /// WebSocket 오류 `{t:"error", type, detail}` (05 「규약」).
     #[serde(rename = "error")]
     Error {
@@ -476,6 +502,76 @@ pub enum WsMsg {
         kind: ErrorType,
         detail: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// FR-026 배치 — 책상에 놓인 차례대로 두 기기.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KvmLayout {
+    pub left: String,
+    pub right: String,
+}
+
+/// E-15 응답·M-20. layout 이 없으면 꺼짐.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KvmState {
+    pub layout: Option<KvmLayout>,
+    pub up: bool,
+}
+
+/// E-15 요청 — layout 이 없으면 끈다.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KvmReq {
+    pub layout: Option<KvmLayout>,
+}
+
+impl Validate for KvmReq {
+    fn validate(&self) -> Result<(), ErrorType> {
+        check(
+            self.layout
+                .as_ref()
+                .is_none_or(|l| id_ok(&l.left) && id_ok(&l.right) && l.left != l.right),
+        )
+    }
+}
+
+/// 에이전트끼리 DataChannel 메시지(FR-026) — 채널 `input`(차례대로)·`move`(빠르게, 잃어도 됨).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum KvmMsg {
+    /// 붙은 뒤 처음 — 기본 모니터 크기(OS 입력 좌표 단위).
+    Hello {
+        w: f64,
+        h: f64,
+    },
+    Beat {},
+    /// 커서가 넘어왔다 / 돌아갔다.
+    Enter {},
+    Leave {},
+    /// 받은 쪽이 멈춤(비상 단축키) — 몰던 쪽은 커서를 거둔다.
+    Stop {},
+    In {
+        i: Input,
+    },
+}
+
+impl Validate for KvmMsg {
+    fn validate(&self) -> Result<(), ErrorType> {
+        match self {
+            KvmMsg::Hello { w, h } => {
+                let ok = |v: f64| (1.0..=100_000.0).contains(&v);
+                check(ok(*w) && ok(*h))
+            }
+            KvmMsg::In { i } => i.validate(),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// FR-024 패널 동작 — 닫힌 목록. 폰은 이름만 보내고 무엇을 할지는 에이전트가 정한다(명령·경로를 받지 않는다).
@@ -610,7 +706,9 @@ impl Validate for WsMsg {
                         .as_deref()
                         .is_none_or(|t| error.is_none() && panel_text_ok(t)),
             ),
-            AskSync {} | Error { .. } => Ok(()),
+            KvmLink { link_id, .. } | KvmUp { link_id, .. } => check(id_ok(link_id)),
+            KvmSignal { link_id, sdp } => check(id_ok(link_id) && !sdp.is_empty()),
+            AskSync {} | KvmOff {} | KvmState { .. } | Error { .. } => Ok(()),
         }
     }
 }

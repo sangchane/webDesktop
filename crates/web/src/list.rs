@@ -219,6 +219,7 @@ pub fn List() -> impl IntoView {
                     let cls = os_class(device.os, true);
                     view! { <div class=cls><Panel device/></div> }.into_any()
                 })}
+                {move || panel_of.get().and_then(|_| current.get_untracked()).map(|device| view! { <crate::kvm::Share device/> })}
             </div>
         }
         .into_any(),
