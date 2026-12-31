@@ -62,6 +62,7 @@ impl Kbd {
                 self.han.commit();
                 vec![]
             }
+            Act::Mod(h) => self.conv.toggle_mod(h),
             // Ctrl·Alt·Win 을 잡았으면 글자 대신 그 자리 키로(Ctrl+C).
             Act::Char { hid, shift, .. } if !self.conv.latched().is_empty() => {
                 self.han.clear();
@@ -165,10 +166,10 @@ enum Sheet {
 }
 
 /// (그림 글자, 이름, HID, 잡아 두는 키인가).
-type Mod = (&'static str, &'static str, u16, bool);
+pub type Mod = (&'static str, &'static str, u16, bool);
 
 /// 특수키 줄 — 이름은 그 기기 자판에 적힌 대로. 맥의 delete 는 앞 글자 지우기(Backspace 자리)다.
-fn mods(os: Os) -> [Mod; 6] {
+pub fn mods(os: Os) -> [Mod; 6] {
     match os {
         Os::Windows => [
             ("", "Esc", input::HID_ESC, false),
@@ -508,7 +509,19 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
             zoom.update(|z| {
                 z.clamp(size);
             });
-            follow();
+            if sheet.get_untracked().is_none() {
+                return follow();
+            }
+            // 판이 덮고 남은 곳에 글 치는 자리를 보인다 — 마지막으로 누른 곳. 직접 터치도 같다.
+            // 아직 아무 데도 안 눌렀으면 맨 아래(터미널·대화창의 입력 줄).
+            let c = with(|k| k.conv.cursor);
+            let fresh = c == Converter::new().cursor;
+            let at = geo().and_then(|g| g.stage(if fresh { (c.0, 1.0) } else { c }));
+            if let Some((x, y)) = at {
+                let x = if fresh { size.0 / 2.0 } else { x };
+                zoom.update(|z| z.follow((x, y), size));
+            }
+            show_cursor();
         })
     };
     let resized = window_event_listener(leptos::ev::resize, move |_| refit());
@@ -689,7 +702,8 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
     };
 
     view! {
-        <main class=format!("remote {}", os_class(os, true)) class:sheet-open=move || sheet.get().is_some()>
+        <main class=format!("remote {}", os_class(os, true)) class:sheet-open=move || sheet.get().is_some()
+            class:board-open=move || sheet.get() == Some(Sheet::Board)>
             <header class="top">
                 <div class="who">
                     {tile(os, true, 36)}
@@ -763,7 +777,7 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
             {move || sheet.get().map(|s| view! {
                 <div class="sheet" node_ref=sheet_ref>
                     {match s {
-                        Sheet::Board => view! { <VKbd on=on_vkey/> }.into_any(),
+                        Sheet::Board => view! { <VKbd os latched on=on_vkey/> }.into_any(),
                         Sheet::Keys => view! { <Keys os on=on_vkey/> }.into_any(),
                         Sheet::Panel => view! { <Panel device=dev.get_value()/> }.into_any(),
                     }}

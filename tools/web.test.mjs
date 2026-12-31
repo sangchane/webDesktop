@@ -94,6 +94,7 @@ async function viewerPage(opts) {
       } catch {}
     }),
   );
+  page.setDefaultTimeout(10000);
   await page.goto(APP + '/');
   return page;
 }
@@ -346,12 +347,89 @@ test('단축키 판: Claude Code 단축키가 한 번에 간다', async () => {
   await kb.waitFor({ state: 'detached' });
 });
 
+test('눕힌 폰 자판: PC 화면이 절반 넘게 보이고, 글 치는 자리로 따라가고, 자판 하나로 다 친다 (DL-31)', async () => {
+  const sid = sessionOf(1);
+  // iPhone 16 Pro 를 눕힌 크기와 노치·아래 막대 여백.
+  const cdp = await phone.context().newCDPSession(phone);
+  await phone.setViewportSize({ width: 874, height: 402 });
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 62, right: 62, bottom: 21 } });
+  const stage = await phone.locator('.stage').boundingBox();
+  // 입력 줄이 있는 맨 아래쪽을 누른 뒤 자판을 연다 — 터치패드라 커서를 먼저 끌어 내린다.
+  const cursorY = async () => (await phone.locator('.cursor').boundingBox()).y;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 400, y: 20 }] });
+  for (let y = 30; y <= 390 && (y < 50 || (await cursorY()) < 340); y += 10) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 400, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  const cy = await cursorY();
+  assert.ok(cy >= 340 && cy < 380, `커서가 입력 줄 높이: ${cy}`);
+  await dock(phone, '자판').tap();
+  const kb = phone.getByRole('group', { name: '가상 키보드' });
+  await kb.waitFor();
+  assert.equal(await phone.locator('.mods').isVisible(), false, '보조 키 줄은 자판 안에 들어갔다');
+  const top = (await phone.locator('.sheet').boundingBox()).y;
+  assert.ok(top >= 402 / 2, `PC 화면이 ${top}px 만 남음`);
+  assert.deepEqual(await phone.locator('.stage').boundingBox(), stage, '무대 크기는 그대로');
+  await eventually(async () => {
+    const c = await phone.locator('.cursor').boundingBox();
+    return c.y > 0 && c.y + c.height < top;
+  }, '글 치는 자리가 자판 위로 올라온다', 3000);
+
+  // 두 판 모두: 화면·막대 안, 높이 34 이상, 폭 40 이상, 줄 안에 빈틈·겹침 없음.
+  const rail = (await phone.locator('.dock').boundingBox()).x;
+  const layout = async (name) => {
+    const rows = await kb.locator('.vrow').evaluateAll((v) => v.map((r) => [...r.children].map((b) => { const q = b.getBoundingClientRect(); return [q.left, q.right, q.top, q.bottom, b.scrollWidth - b.clientWidth]; })));
+    assert.equal(rows.length, 5);
+    for (const r of rows) {
+      assert.ok(Math.abs(r[0][0] - rows[0][0][0]) < 0.5 && Math.abs(r.at(-1)[1] - rows[0].at(-1)[1]) < 0.5, `${name}: 줄 끝이 어긋남`);
+      r.forEach(([l, rt, t, b, over], i) => {
+        assert.ok(l >= 62 && rt <= rail && b <= 402 && b - t >= 34 && rt - l >= 40 && over <= 0, `${name}: ${[l, rt, t, b, over]}`);
+        if (i) assert.ok(Math.abs(l - r[i - 1][1]) < 0.5, `${name}: 키 사이 빈틈`);
+      });
+    }
+  };
+  await kb.getByRole('button', { name: '기호·기능키' }).tap(); // 앞 시험에서 쓴 기능키 판을 기억하고 연다
+  await layout('글자');
+  await phone.screenshot({ path: join(OUT, 'remote-vkbd-land-ko.png') });
+
+  const press = (name) => kb.getByRole('button', { name, exact: true }).tap();
+  const mark = (await inputs(phone, sid)).length;
+  for (const k of [...'ㅎㅏㄴ1', 'Shift', '!', '띄어쓰기', '/', 'Shift', '?']) await press(k);
+  await press('Shift');
+  await press('Tab'); // Shift+Tab
+  await press('Ctrl');
+  await press('ㅊ'); // Ctrl+C
+  await press('위 화살표');
+  await press('기호·기능키');
+  await layout('기호');
+  await phone.screenshot({ path: join(OUT, 'remote-vkbd-land-sym.png') });
+  for (const k of ['F5', '|', 'Page Up', 'Enter']) await press(k);
+  await press('기호·기능키');
+  const v = await eventually(async () => {
+    const v = (await inputs(phone, sid)).slice(mark);
+    return v.some((i) => i.t === 'key' && i.hid_usage === HID.enter && !i.down) && v;
+  }, '눕힌 자판 입력');
+  assert.equal(replay(v), '한1! /?|');
+  assert.deepEqual(
+    v.filter((i) => i.t === 'key' && i.hid_usage !== 0x2a).map((i) => [i.hid_usage, i.down]),
+    [
+      [0xe1, true], [0x2b, true], [0x2b, false], [0xe1, false],
+      [HID.ctrl, true], [HID.c, true], [HID.c, false], [HID.ctrl, false],
+      [0x52, true], [0x52, false], [0x3e, true], [0x3e, false], [0x4b, true], [0x4b, false],
+      [HID.enter, true], [HID.enter, false],
+    ],
+  );
+  await dock(phone, '자판').tap();
+  await kb.waitFor({ state: 'detached' });
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} });
+  await phone.setViewportSize({ width: 390, height: 844 });
+});
+
 test('가상 키보드 → 폰 자판으로 바꿔 쳐도 호스트 글이 지워지지 않는다', async () => {
   const sid = sessionOf(1);
   const from = (await inputs(phone, sid)).length;
   await dock(phone, '자판').tap();
   const kb = phone.getByRole('group', { name: '가상 키보드' });
   await kb.getByRole('button', { name: '글자' }).tap(); // 마지막 탭(기능키)을 기억하고 연다
+  await kb.getByRole('button', { name: '한글' }).tap(); // 한글로 두었던 것도 기억한다
   for (const k of 'ab') await kb.getByRole('button', { name: k, exact: true }).tap();
   await phone.locator('.dock').getByRole('button', { name: '더 보기' }).tap();
   await phone.getByRole('button', { name: /폰 자판 열기/ }).tap();

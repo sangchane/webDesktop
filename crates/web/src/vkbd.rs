@@ -1,7 +1,10 @@
 //! 자체 가상 키보드 — 화면 아래에 붙는 PC 자판(글자·기호·기능키 3층, 한글 두벌식). 단축키는 `keys`. 보내기는 `remote` 가 맡는다(`Act`).
+//! 눕힌 폰은 배치가 다르다(`Wide`) — 탭·보조 키 줄 없이 다섯 줄에 다 넣어 PC 화면을 절반 넘게 남긴다(DL-31).
 //! 시스템 자판에 없는 Esc·F키·방향키를 주고, 한글은 웹앱이 조합해 호스트 IME 와 상관없이 같은 글을 보낸다.
-use crate::input::{HID_BACKSPACE, HID_ENTER};
+use crate::input::{HID_BACKSPACE, HID_CTRL, HID_DELETE, HID_ENTER, HID_ESC, HID_SHIFT, HID_TAB};
+use crate::remote::mods;
 use leptos::prelude::*;
+use proto::Os;
 use std::cell::RefCell;
 use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::PointerEvent;
@@ -18,6 +21,8 @@ pub enum Act {
     /// 단축키(앞 키들 = 수정키, 마지막 = 그 키)를 n 번 — 단축키 판.
     Chord(&'static [u16], u8),
     Backspace,
+    /// 수정키를 잡거나 놓는다 — 다음 키 하나 뒤에 저절로 놓인다.
+    Mod(u16),
     /// 한글·영문을 바꿀 때 — 조합을 끝낸다(다음 자모가 앞 글자에 붙지 않게).
     Commit,
 }
@@ -168,6 +173,8 @@ fn start_repeat(on: Callback<Act>, a: Act) {
 thread_local! {
     /// 마지막에 쓴 탭 — 키보드를 닫았다 열어도 그 탭으로.
     static LAST: std::cell::Cell<Layer> = const { std::cell::Cell::new(Layer::Letters) };
+    /// 마지막 한글·영문 — 열 때마다 「한글」을 다시 누르지 않게.
+    static KO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// 맨 위 탭 — (보이는 이름, 읽어 줄 이름, 층). 사용자 2026-11-30 「특수문자나 숫자 쓰기 불편하고 단축 버튼 찾기 힘들더라」.
@@ -177,13 +184,31 @@ const TABS: [(&str, &str, Layer); 3] = [
     ("F1·→", "기능키", Layer::Fn),
 ];
 
+/// index.html 의 「눕힌 폰」 조건과 같아야 한다.
+fn lying() -> bool {
+    crate::api::window()
+        .match_media("(orientation: landscape) and (max-height: 560px)")
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.matches())
+}
+
 #[component]
-pub fn VKbd(on: Callback<Act>) -> impl IntoView {
+pub fn VKbd(os: Os, latched: RwSignal<Vec<u16>>, on: Callback<Act>) -> impl IntoView {
     let layer = RwSignal::new(LAST.with(|l| l.get()));
     Effect::new(move || LAST.with(|l| l.set(layer.get())));
     let shift = RwSignal::new(false);
-    let ko = RwSignal::new(false);
+    let ko = RwSignal::new(KO.with(|k| k.get()));
+    Effect::new(move || KO.with(|k| k.set(ko.get())));
     on_cleanup(stop_repeat);
+    let wide = RwSignal::new(lying());
+    let resized = window_event_listener(leptos::ev::resize, move |_| {
+        if wide.get_untracked() != lying() {
+            stop_repeat();
+            wide.update(|w| *w = !*w);
+        }
+    });
+    on_cleanup(move || resized.remove());
 
     // 누르는 순간 보낸다(떼기를 기다리지 않음). 포커스를 옮기지 않아 시스템 자판이 뜨지 않는다.
     let key =
@@ -328,8 +353,8 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
             </div>
         }
     };
-    view! {
-        <div class="vkbd" role="group" aria-label="가상 키보드" on:touchstart=|_| ()>
+    let tall = move || {
+        view! {
             <div class="vtabs">
                 {TABS.map(|(label, aria, l)| view! {
                     <button class="vtab" class:on=move || layer.get() == l aria-label=aria
@@ -344,6 +369,234 @@ pub fn VKbd(on: Callback<Act>) -> impl IntoView {
                 Layer::Symbols => symbols().into_any(),
                 Layer::Fn => fns().into_any(),
             }}
+        }
+    };
+    view! {
+        <div class="vkbd" class:wide=wide role="group" aria-label="가상 키보드" on:touchstart=|_| ()>
+            {move || if wide.get() {
+                view! { <Wide os latched layer shift ko on/> }.into_any()
+            } else {
+                tall().into_any()
+            }}
+        </div>
+    }
+}
+
+/// (글자, Shift 글자, HID) — 눕힌 자판에서 Shift 로 바뀌는 기호 키.
+type Pair = (char, char, u16);
+const MINUS: Pair = ('-', '_', 0x2D);
+const SLASH: Pair = ('/', '?', 0x38);
+const SEMI: Pair = (';', ':', 0x33);
+const QUOTE: Pair = ('\'', '"', 0x34);
+const COMMA: Pair = (',', '<', 0x36);
+const DOT: Pair = ('.', '>', 0x37);
+
+/// 눕힌 폰 자판 — 한 줄이 12칸, 다섯 줄. 글자 자리의 엇갈림은 iPhone 가로 자판과 거의 같다(둘째 줄 반 칸, 셋째 줄 한 칸 남짓).
+/// Esc·Tab·Ctrl·Shift 는 실제 자판처럼 왼쪽, 지우기·Enter 는 휴대폰 자판처럼 오른쪽 아래. 기호와 F키는 한 판에 모은다.
+#[component]
+fn Wide(
+    os: Os,
+    latched: RwSignal<Vec<u16>>,
+    layer: RwSignal<Layer>,
+    shift: RwSignal<bool>,
+    ko: RwSignal<bool>,
+    on: Callback<Act>,
+) -> impl IntoView {
+    // `w` = 칸 수. 키 사이를 띄우지 않고 테두리로만 나눠, 어디를 눌러도 가까운 키가 눌린다(index.html `.wide .vk`).
+    let key = move |w: f32,
+                    class: &'static str,
+                    aria: &'static str,
+                    label: Signal<String>,
+                    act: Signal<Act>| {
+        let down = move |e: PointerEvent| {
+            e.prevent_default();
+            let a = act.get_untracked();
+            let shifted = shift.get_untracked();
+            // Shift 뒤의 Tab·방향키·F키는 Shift 를 누른 채 보낸다(Shift+Tab, 줄 고르기).
+            if shifted && matches!(a, Act::Key(_)) {
+                on.run(Act::Mod(HID_SHIFT));
+            }
+            on.run(a);
+            if !matches!(a, Act::Mod(_)) {
+                shift.set(false);
+            }
+            if repeats(a) && !shifted {
+                start_repeat(on, a);
+            }
+        };
+        let held = move || matches!(act.get(), Act::Mod(h) if latched.get().contains(&h));
+        view! {
+            <button class=format!("vk {class}") style=format!("flex-grow: {w}")
+                class:on=held aria-pressed=move || matches!(act.get(), Act::Mod(_)).then(|| held().to_string())
+                aria-label=(!aria.is_empty()).then_some(aria)
+                on:pointerdown=down on:pointerup=move |_| stop_repeat()
+                on:pointercancel=move |_| stop_repeat() on:pointerleave=move |_| stop_repeat()>
+                {label}
+            </button>
+        }
+    };
+    let tap =
+        move |w: f32, class: &'static str, aria: &'static str, label: &'static str, a: Act| {
+            key(
+                w,
+                class,
+                aria,
+                Signal::stored(label.to_string()),
+                Signal::stored(a),
+            )
+        };
+    let pair = move |w: f32, (base, up, hid): Pair| {
+        let ch = move || if shift.get() { up } else { base };
+        key(
+            w,
+            "",
+            "",
+            Signal::derive(move || ch().to_string()),
+            Signal::derive(move || Act::Char {
+                ch: ch(),
+                hid,
+                shift: shift.get(),
+            }),
+        )
+    };
+    let sym = move |(ch, hid, shift): (char, u16, bool)| {
+        key(
+            1.0,
+            "",
+            "",
+            Signal::stored(ch.to_string()),
+            Signal::stored(Act::Char { ch, hid, shift }),
+        )
+    };
+    // 보조 키의 이름·표시는 특수키 줄과 같은 표에서.
+    let special = move |w: f32, hid: u16| {
+        mods(os)
+            .into_iter()
+            .find(|m| m.2 == hid)
+            .map(|(mark, name, _, hold)| {
+                // 좁은 키에는 맥 표시(⌥·⌘)만 크게, 넓은 키에는 이름을.
+                let (class, label) = if mark.is_empty() || w > 1.0 {
+                    ("mod", name)
+                } else {
+                    ("mod mark", mark)
+                };
+                let act = if hold { Act::Mod(hid) } else { Act::Key(hid) };
+                tap(w, class, name, label, act)
+            })
+    };
+    let state = move |w: f32,
+                      aria: &'static str,
+                      label: &'static str,
+                      is: Signal<bool>,
+                      flip: Flip,
+                      commit: bool| {
+        view! {
+            <button class="vk mod" style=format!("flex-grow: {w}") class:on=is aria-label=aria
+                aria-pressed=move || is.get().to_string()
+                on:pointerdown=move |e: PointerEvent| {
+                    e.prevent_default();
+                    flip(layer, shift, ko);
+                    if commit {
+                        on.run(Act::Commit);
+                    }
+                }>{label}</button>
+        }
+    };
+    let letter_row = move |r: usize| {
+        let (en, k, ks) = LETTERS[r];
+        en.chars()
+            .zip(k.chars().zip(ks.chars()))
+            .map(|(e, (j, js))| {
+                let ch = move || match (ko.get(), shift.get()) {
+                    (true, false) => j,
+                    (true, true) => js,
+                    (false, false) => e,
+                    (false, true) => e.to_ascii_uppercase(),
+                };
+                let hid = 0x04 + (e as u16 - 'a' as u16);
+                key(
+                    1.0,
+                    "",
+                    "",
+                    Signal::derive(move || ch().to_string()),
+                    Signal::derive(move || Act::Char {
+                        ch: ch(),
+                        hid,
+                        shift: ch() != if ko.get() { j } else { e },
+                    }),
+                )
+            })
+            .collect_view()
+    };
+    let bksp = move |w: f32| tap(w, "mod", "지우기", "⌫", Act::Backspace);
+    let letters = move || {
+        let digits = SYMBOLS[0]
+            .iter()
+            .zip(SYMBOLS[1])
+            .map(|(d, up)| pair(1.0, (d.0, up.0, d.1)))
+            .collect_view();
+        view! {
+            <div class="vrow">{special(1.0, HID_ESC)}{digits}{pair(1.0, MINUS)}</div>
+            <div class="vrow">{special(1.0, HID_TAB)}{letter_row(0)}{pair(1.0, SLASH)}</div>
+            <div class="vrow">{special(1.5, HID_CTRL)}{letter_row(1)}{pair(0.75, SEMI)}{pair(0.75, QUOTE)}</div>
+            <div class="vrow">
+                {state(2.2, "Shift", "Shift", shift.into(), |_, s, _| s.update(|v| *v = !*v), false)}
+                {letter_row(2)}{pair(0.8, COMMA)}{pair(0.8, DOT)}{bksp(1.2)}
+            </div>
+        }
+    };
+    let symbols = move || {
+        let f = FN_KEYS[..2]
+            .iter()
+            .flatten()
+            .map(|&(label, _, hid)| tap(1.0, "mod", "", label, Act::Key(hid)))
+            .collect_view();
+        let row = |r: usize| SYMBOLS[r].iter().map(|&k| sym(k)).collect_view();
+        view! {
+            <div class="vrow">{f}</div>
+            <div class="vrow">{row(1)}{sym(('`', 0x35, false))}{sym(('~', 0x35, true))}</div>
+            <div class="vrow">
+                {row(2)}{tap(1.0, "mod", "Delete", "Del", Act::Key(HID_DELETE))}
+                {tap(1.0, "mod", "Print Screen", "PrtSc", Act::Key(0x46))}
+            </div>
+            <div class="vrow">
+                {row(3)}{sym(('.', 0x37, false))}{tap(0.8, "mod", "Insert", "Ins", Act::Key(0x49))}{bksp(1.2)}
+            </div>
+        }
+    };
+    // 기호 판에서는 방향키 자리가 Home·PgUp·PgDn·End 다(맥북의 fn+방향키와 같은 짝).
+    let arrows = move || {
+        let keys: [(&str, &str, u16); 4] = if layer.get() == Layer::Letters {
+            [
+                ("←", "왼쪽 화살표", 0x50),
+                ("↑", "위 화살표", 0x52),
+                ("↓", "아래 화살표", 0x51),
+                ("→", "오른쪽 화살표", 0x4F),
+            ]
+        } else {
+            [
+                ("Home", "Home", 0x4A),
+                ("PgUp", "Page Up", 0x4B),
+                ("PgDn", "Page Down", 0x4E),
+                ("End", "End", 0x4D),
+            ]
+        };
+        keys.map(|(label, aria, hid)| tap(0.8, "mod", aria, label, Act::Key(hid)))
+            .collect_view()
+    };
+    let more = Signal::derive(move || layer.get() != Layer::Letters);
+    view! {
+        {move || if more.get() { symbols().into_any() } else { letters().into_any() }}
+        <div class="vrow">
+            {state(1.0, "기호·기능키", "F1·#", more, |l, _, _| {
+                l.update(|l| *l = if *l == Layer::Letters { Layer::Symbols } else { Layer::Letters })
+            }, false)}
+            {state(1.0, "한글", "한글", ko.into(), |_, _, k| k.update(|v| *v = !*v), true)}
+            {special(0.9, crate::input::HID_ALT)}
+            {special(0.9, crate::input::HID_WIN)}
+            {tap(3.3, "space", "띄어쓰기", "space", Act::Char { ch: ' ', hid: 0x2C, shift: false })}
+            {arrows}
+            {tap(1.7, "mod", "", "Enter", Act::Key(HID_ENTER))}
         </div>
     }
 }

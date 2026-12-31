@@ -270,7 +270,14 @@
       .sheet .panel { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; } .sheet .g4 { grid-column: 1 / -1; gap: 6px; }
       .sheet .pk { height: 56px; gap: 2px; } .sheet .sound .pk, .sheet .pk.wide { height: 46px; }
       .sheet .pk.wide { font-size: 12px; }
-      .vk { height: 34px; } .vtab { height: 30px; } .vkbd { gap: 4px; }
+      /* 자판이 열리면 남은 화면을 모두 PC 화면에 — 이름표는 감추고 「원래대로」·알림은 글 치는 줄에서 먼 위로(DL-31). */
+      .sheet-open .who, .board-open .mods { display: none; }
+      .board-open .over { align-self: start; justify-items: start; padding-left: max(8px, var(--l)); }
+      .board-open .sheet { padding: 4px var(--rail) max(4px, calc(var(--b) - 8px)) max(8px, var(--l)); }
+      /* 키 사이 빈틈이 없다 — 투명 테두리만큼 보이는 키가 작을 뿐 누르는 자리는 붙어 있다. */
+      .vkbd.wide, .wide .vrow { gap: 0; }
+      .wide .vk { height: 34px; border: 1.5px solid transparent; background-clip: padding-box; font-size: 17px; }
+      .wide .vk.mod, .wide .vk.space { font-size: 12px; } .wide .vk.mark { font-size: 18px; }
       .menu { inset: auto var(--rail) 12px auto; }
       .hint { right: var(--rail); left: calc(8px + var(--l)); gap: 12px; } .hint ul { grid-template-columns: repeat(6, 92px); }
       .mid { gap: 10px; } .mid .tile { width: 64px !important; height: 64px !important; }

@@ -9,4 +9,8 @@ M · dev:build · SPEC 08 마우스·키보드 함께 쓰기(목표 7, FR-026, D
 - 남은 확인(옛): SPEC 05 리뷰에서 미룬 것(자식 토큰 특권 줄이기, Downloads 에서 관리자로 켤 때 DLL 끼워 넣기, 바탕 화면 핸들 1개 누수), Ctrl 눌림 재발 시 `input.stuck_mods`, T11 SC-006, FR-010, T12 uptime.
 - 보관함: PC 도구는 `tools/research/`(`track`·`collect` 스킬), 자료는 저장소 밖(`~/.webdesktop-research-dir`). DL-27 전 허브(12d0cf1b)로는 되돌리지 않는다(목록이 500), 열쇠는 `~/.webdesktop-vault-key`(허브 비밀 VAULT_TOKEN 과 같은 값, 저장소·글에 적지 않는다).
 - 맥: 덮개를 닫으면 캡처할 모니터가 없어 영상이 안 온다(덮개 열기·더미 플러그·가상 모니터). 화면 기록 권한이 없어도 빈 화면이고 이유가 안 뜬다.
+- **맥 로그인 항목 이름(사용자 요청 2026-12-29, 와우 애드온 세션에서 전달, 아직 안 함)**: 시스템 설정의 로그인 항목에 webDesktop 이 아니라 서명한 개발자 이름으로 나와 사용자가 못 알아본다. 「webDesktop」으로 보이게 한다. 판을 올려도 되풀이되지 않게 코드에서 고친다.
+  - 까닭: 맥은 서명된 실행 파일을 개발자 이름으로 묶는다. 등록 파일(plist)만 고치면 안 된다. 켜질 때마다 `main.rs:196` 이 `set_autostart()`(`crates/agent/src/platform/macos/mod.rs:127`)를 불러 되돌린다.
+  - 고칠 방법 후보: `set_autostart()` 가 `webDesktop` 이라는 실행 스크립트(`#!/bin/bash`, `exec <지금 실행 파일> --autostart`)를 만들고 plist 의 `ProgramArguments` 를 그것으로 적는다. 이 맥의 다른 자동 실행은 `~/.local/launch/` 에서 이렇게 해 이름이 바뀐 것을 `sfltool dumpbtm` 으로 확인했다. webDesktop 으로는 안 해 봤다.
+  - 볼 것: 스크립트를 거쳐 켜도 화면 기록·손쉬운 사용 권한이 남는지. 다시 빌드·서명·껐다 켜기는 START.md 순서대로 하고, 원격 연결이 끊기므로 사용자가 맥 앞에 있을 때만 한다.
 <!-- /NEXT-ACTION -->
