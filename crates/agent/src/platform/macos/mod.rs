@@ -190,7 +190,7 @@ fn jobs(list: &str) -> Vec<(&str, bool)> {
         .collect()
 }
 
-/// 새 판이 물러나는지 보는 시간 — 권한 확인과 화면 한 번 열기보다 넉넉히.
+/// 새 판이 물러나는지 보는 시간 — 권한 확인과 화면 목록 받기보다 넉넉히.
 const UPDATE_WATCH: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// `--update` — 이 실행 파일을 옛 판 옆에 launchd 의 다른 이름으로 켠다. 옛 판을 내리지 않는다(bootout 은 열린 화면을 끊는다).
@@ -236,7 +236,7 @@ pub fn update() -> Result<(), String> {
 }
 
 /// 새 판이 화면을 찍고 입력을 넣을 수 있나 — 확인 창을 띄우지 않고 본다.
-/// 권한 값만 믿지 않고 한 번 열어 본다(2026-12-24: 거절돼도 `screen:true` 로 나온 적이 있다).
+/// 권한 값만 믿지 않고 화면 목록을 받아 본다(2026-12-24: 거절돼도 `screen:true` 로 나온 적이 있다).
 pub fn can_take_over() -> Result<(), String> {
     use objc2_core_graphics::CGPreflightScreenCaptureAccess;
     // SAFETY: 인자 없는 조회 — None 이면 창을 띄우지 않는다.
@@ -251,7 +251,7 @@ pub fn can_take_over() -> Result<(), String> {
         if matches!(desktop::follow_input(), Ok(Some(_))) {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
-        capture::Capturer::new().map(drop)
+        capture::probe()
     })
     .join()
     .map_err(|_| "화면 열기가 멈춤".to_owned())?

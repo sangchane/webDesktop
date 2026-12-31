@@ -37,8 +37,8 @@ after(async () => {
   else rmSync(HOME, { recursive: true, force: true });
 });
 
-function agent() {
-  const p = spawn(EXE, [], { env: { ...process.env, WEBDESKTOP_HOME: HOME, WEBDESKTOP_HUB: HUB, WEBDESKTOP_ASK_PORT: String(ASK_PORT) }, stdio: ['pipe', 'pipe', 'pipe'] });
+function agent(args = []) {
+  const p = spawn(EXE, args, { env: { ...process.env, WEBDESKTOP_HOME: HOME, WEBDESKTOP_HUB: HUB, WEBDESKTOP_ASK_PORT: String(ASK_PORT) }, stdio: ['pipe', 'pipe', 'pipe'] });
   const a = { p, out: '' };
   p.stdout.on('data', (d) => (a.out += d));
   p.stderr.on('data', (d) => (a.out += d));
@@ -58,7 +58,12 @@ async function waitFor(what, pred, ms = 20_000) {
 
 const online = async () => (await api('/api/devices')).body.find((d) => d.online);
 
+/** 새 판을 켜는 실제 길 — 맥은 넘겨받기 전에 권한과 화면을 확인한다. */
+const HANDOVER = process.platform === 'darwin' ? ['--handover'] : [];
+const framesOf = (page) => page.evaluate(async () => [...(await window.pc.getStats()).values()].find((x) => x.type === 'inbound-rtp')?.framesDecoded ?? 0);
+
 let first;
+let screenWorks = false;
 
 test('코드 입력 → 등록 → 목록 켜짐 (틀린 코드는 다시 물음, 소문자·붙임표 받음)', async () => {
   const { code } = (await api('/api/enroll-codes', { method: 'POST' })).body;
@@ -313,7 +318,7 @@ test('새 판이 붙어도 열린 화면은 끊기지 않고, 화면을 닫으�
   });
   const received = () => page.evaluate(async () => [...(await window.pc.getStats()).values()].find((x) => x.type === 'transport').packetsReceived);
   const old = running.at(-1);
-  const twin = agent();
+  const twin = agent(HANDOVER);
   twin.p.stdin.end();
   await waitFor('옛 판이 넘김', () => old.out.includes('새 에이전트에 넘겼습니다'));
   await waitFor('새 판이 켜짐', online);
@@ -331,11 +336,38 @@ test('새 판이 붙어도 열린 화면은 끊기지 않고, 화면을 닫으�
   });
   console.log(`넘긴 뒤 화면 ${applied.video}, 입력 반영 ${applied.ok}`);
   assert.equal(applied.ok, applied.video);
+  screenWorks = applied.video;
   // 권한 요청 자리는 새 판이 가져갔다.
   await waitFor('새 판이 권한 요청 자리를 가짐', async () => (await curlAsk(HOOK, [])).status === 403);
+  // 옛 판이 화면을 붙든 동안 새로 여는 화면(폰이 다시 접속)은 새 판이 찍는다. 옛 판이 끝나도 이어진다.
+  const second = applied.video && (await openScreen(t, 'viewer-after-update')).page;
+  if (second) {
+    await waitFor('새 판이 화면을 찍음', async () => (await framesOf(second)) > 0);
+    const m = await framesOf(page);
+    await waitFor('앞 화면도 이어짐', async () => (await framesOf(page)) > m + 10);
+  }
   await page.evaluate(() => window.pc.close());
   await waitFor('화면을 닫으면 옛 판이 끝남', () => old.p.exitCode === 0, 40_000);
+  if (second) {
+    const m = await framesOf(second);
+    await waitFor('옛 판이 끝나도 새 화면이 이어짐', async () => (await framesOf(second)) > m + 10);
+    await second.evaluate(() => window.pc.close());
+  }
   await waitFor('켜짐 유지', online);
+});
+
+// 맥은 화면 녹화를 실행 파일 경로로 가른다 — 화면을 찍은 적 있는 쉬는 옛 판이 새 판의 확인을 가로챈 적이 있다(2026-12-31).
+test('화면을 닫고 쉬는 옛 판도 새 판이 넘겨받아 화면을 찍는다 (DL-32)', async (t) => {
+  const old = running.at(-1);
+  const next = agent(HANDOVER);
+  next.p.stdin.end();
+  await waitFor('쉬던 옛 판이 끝남', () => old.p.exitCode === 0, 30_000);
+  await waitFor('새 판이 켜짐', online);
+  assert.equal(next.p.exitCode, null, next.out);
+  const { page } = await openScreen(t, 'viewer-idle-update');
+  // 앞 시험에서 영상이 안 온 PC(화면 권한 없음)는 연결까지만 본다.
+  await waitFor('새 판이 화면을 찍음', async () => (await framesOf(page)) > 0 || !screenWorks);
+  await page.evaluate(() => window.pc.close());
 });
 
 test('같은 기기로 두 번째 에이전트가 붙으면 앞 에이전트가 끝남', async () => {

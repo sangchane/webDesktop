@@ -18,7 +18,7 @@ use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSString,
 };
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCFrameStatus, SCShareableContent, SCStream, SCStreamConfiguration,
+    SCContentFilter, SCDisplay, SCFrameStatus, SCShareableContent, SCStream, SCStreamConfiguration,
     SCStreamDelegate, SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 use std::sync::{mpsc, Arc, Mutex};
@@ -191,27 +191,40 @@ fn capture_size(points: (usize, usize), pixels: (usize, usize)) -> (usize, usize
     }
 }
 
+/// 찍을 수 있는 화면 목록. 화면 기록 권한이 없으면 여기서 거절된다.
+fn shareable() -> Result<Retained<SCShareableContent>, String> {
+    let (tx, rx) = mpsc::channel();
+    let done = RcBlock::new(move |c: *mut SCShareableContent, e: *mut NSError| {
+        // SAFETY: 완료 처리기가 준 객체 — 참조 수를 하나 늘려 가진다.
+        let r = unsafe { Retained::retain(c) }.ok_or_else(|| err(e));
+        let _ = tx.send(SendBox(r));
+    });
+    // SAFETY: 블록은 SCK 가 복사해 가진다.
+    unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&done) };
+    rx.recv_timeout(SCK_WAIT)
+        .map_err(|_| "화면 목록 응답 없음".to_string())?
+        .0
+        .map_err(|e| format!("화면 기록 권한이 없거나 화면 목록 실패: {e}"))
+}
+
+fn find_display(id: u32) -> Result<Retained<SCDisplay>, String> {
+    // SAFETY: SCK 객체 읽기.
+    unsafe { shareable()?.displays() }
+        .iter()
+        .find(|d| unsafe { d.displayID() } == id)
+        .ok_or("기본 모니터를 찾지 못함".into())
+}
+
+/// 찍을 수 있나 — 찍기를 시작하지는 않는다. macOS(replayd)는 녹화 앱을 실행 파일 경로로 갈라서,
+/// 같은 경로의 옛 판이 살아 있으면 시작 응답이 옛 판으로 간다(2026-12-31 실제 맥).
+pub fn probe() -> Result<(), String> {
+    find_display(main_display().id).map(drop)
+}
+
 impl Capturer {
     pub fn new() -> Result<Self, String> {
-        let (tx, rx) = mpsc::channel();
-        let done = RcBlock::new(move |c: *mut SCShareableContent, e: *mut NSError| {
-            // SAFETY: 완료 처리기가 준 객체 — 참조 수를 하나 늘려 가진다.
-            let r = unsafe { Retained::retain(c) }.ok_or_else(|| err(e));
-            let _ = tx.send(SendBox(r));
-        });
-        // SAFETY: 블록은 SCK 가 복사해 가진다.
-        unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&done) };
-        let content = rx
-            .recv_timeout(SCK_WAIT)
-            .map_err(|_| "화면 목록 응답 없음".to_string())?
-            .0
-            .map_err(|e| format!("화면 기록 권한이 없거나 화면 목록 실패: {e}"))?;
         let main = main_display();
-        // SAFETY: SCK 객체 읽기.
-        let display = unsafe { content.displays() }
-            .iter()
-            .find(|d| unsafe { d.displayID() } == main.id)
-            .ok_or("기본 모니터를 찾지 못함")?;
+        let display = find_display(main.id)?;
         let slot = Arc::new(Mutex::new(Slot::default()));
         let sink = Sink::new(slot.clone());
         // SAFETY: SCK 객체 만들기·설정 — 모두 이 실에서, 값은 이 함수 동안 살아 있다.
