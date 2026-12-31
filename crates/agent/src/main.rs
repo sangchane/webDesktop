@@ -68,6 +68,20 @@ fn main() -> ExitCode {
             }
         };
     }
+    // DL-32 — 열린 화면을 끊지 않고 이 실행 파일로 바꾼다. Windows 는 `--install` 이 같은 일을 한다.
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--update") {
+        return match platform::update() {
+            Ok(()) => {
+                println!("새 판이 켜졌습니다. 옛 판은 열린 화면이 끝나면 스스로 끝납니다.");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                say_err!("바꾸지 않았습니다. 옛 판이 그대로 일합니다: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // 로그인 때 시작 프로그램이 콘솔로 켠 것 — 창 없는 자신에게 넘기고 끝난다.
     if std::env::args().nth(1).as_deref() == Some("--autostart") && platform::respawn_hidden() {
         return ExitCode::SUCCESS;
@@ -125,6 +139,14 @@ fn main() -> ExitCode {
         };
     }
     let _guard = init_log(&home, "agent");
+    // 넘겨받을 새 판 — 화면을 못 찍거나 입력을 못 넣으면 허브에 붙기 전에 물러난다(붙으면 옛 판이 자리를 내준다).
+    #[cfg(target_os = "macos")]
+    if arg.as_deref() == Some("--handover") {
+        if let Err(e) = platform::can_take_over() {
+            say_err!("새 판이 물러납니다: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
     // 화면 기록·손쉬운 사용 권한이 없으면 OS 확인 창을 띄운다(SPEC 03).
     #[cfg(target_os = "macos")]
     platform::request_permissions();

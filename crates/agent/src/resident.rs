@@ -20,6 +20,8 @@ const HUB_BUILT_IN: &str = match option_env!("WEBDESKTOP_HUB") {
 };
 /// 허브가 같은 기기의 새 연결을 받아 앞 연결을 닫을 때 쓰는 닫힘 코드(허브 entry CLOSE_REPLACED).
 const CLOSE_REPLACED: u16 = 4000;
+/// 넘긴 뒤 열린 화면이 끝났는지 보는 간격.
+const DRAIN_POLL: Duration = Duration::from_millis(500);
 
 pub fn hub_url() -> String {
     std::env::var("WEBDESKTOP_HUB").unwrap_or_else(|_| HUB_BUILT_IN.to_owned())
@@ -301,6 +303,7 @@ struct Live {
     offered: bool,
     /// 도우미 세대 — 같은 세션의 앞 도우미가 늦게 보낸 글을 가린다.
     gen: u64,
+    join: std::thread::JoinHandle<()>,
 }
 
 /// 열린 세션(도우미 실)과 도우미가 허브로 보낼 신호. 허브 재접속을 넘어 산다 — WebRTC 는 허브 없이 이어진다(DL-15 ③).
@@ -341,7 +344,7 @@ impl Sessions {
 
     fn open(&mut self, session_id: String, ice: Vec<IceServer>) {
         self.gen += 1;
-        let tx = helper::start(session_id.clone(), ice.clone(), self.gen, self.tx.clone());
+        let (tx, join) = helper::start(session_id.clone(), ice.clone(), self.gen, self.tx.clone());
         self.live.insert(
             session_id,
             Live {
@@ -349,8 +352,24 @@ impl Sessions {
                 ice,
                 offered: false,
                 gen: self.gen,
+                join,
             },
         );
+    }
+
+    /// 새 판에 허브 자리를 넘긴 뒤 — 열린 화면이 모두 끝날 때까지 기다린다(DL-32). 화면은 허브 없이 이어진다.
+    /// 뷰어가 닫은 것은 도우미가 스스로 안다(DTLS 닫힘, 아니면 SESSION_DEAD_SEC).
+    async fn drain(&self) {
+        let busy = || self.live.values().any(|l| !l.join.is_finished());
+        if !busy() {
+            return;
+        }
+        info!(event = "agent.draining");
+        println!("새 에이전트에 넘겼습니다. 열린 화면이 끝날 때까지 남아 있습니다.");
+        while busy() && !platform::service::orphaned() {
+            tokio::time::sleep(DRAIN_POLL).await;
+        }
+        info!(event = "agent.drained");
     }
 
     fn send(&self, session_id: &str, c: helper::Cmd) {
@@ -420,10 +439,18 @@ pub async fn run(cfg: &Config, key: &SigningKey) -> Stop {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(proto::ASK_PORT);
-    tokio::spawn(ask::serve(port, asks.tx.clone()));
+    let listen = tokio::spawn(ask::serve(port, asks.tx.clone()));
     loop {
         match connect(cfg, key, &mut sessions, &mut asks, &mut panel, &mut kvm).await {
-            Outcome::Stop(s) => return s,
+            // 폐기된 기기는 화면도 바로 끊는다.
+            Outcome::Stop(Stop::Reenroll) => return Stop::Reenroll,
+            Outcome::Stop(s) => {
+                // 화면 말고는 모두 새 판의 일 — 권한 요청 자리(포트)·패널·함께 쓰기를 놓는다.
+                listen.abort();
+                drop((asks, panel, kvm));
+                sessions.drain().await;
+                return s;
+            }
             Outcome::Retry { healthy, why } => {
                 if healthy {
                     wait = 1;
@@ -599,6 +626,7 @@ mod tests {
                 ice: vec![],
                 offered: true,
                 gen: 2,
+                join: std::thread::spawn(|| {}),
             },
         );
         let end = WsMsg::SessionEnd {
@@ -615,6 +643,30 @@ mod tests {
         assert!(s.forward(2, &end));
         assert!(!s.live.contains_key("s1"));
         assert!(!s.forward(2, &answer), "닫힌 세션의 글은 버림");
+    }
+
+    #[tokio::test]
+    async fn drain_waits_until_open_screen_ends() {
+        let mut s = Sessions::new();
+        s.drain().await; // 열린 화면이 없으면 바로
+        let (tx, rx) = mpsc::channel();
+        s.live.insert(
+            "s1".into(),
+            Live {
+                tx: tx.clone(),
+                ice: vec![],
+                offered: true,
+                gen: 1,
+                join: std::thread::spawn(move || drop(rx.recv())),
+            },
+        );
+        let long = DRAIN_POLL * 3;
+        assert!(
+            timeout(long, s.drain()).await.is_err(),
+            "열려 있으면 남는다"
+        );
+        tx.send(helper::Cmd::End).unwrap();
+        assert!(timeout(long, s.drain()).await.is_ok(), "끝나면 돌아온다");
     }
 
     #[test]

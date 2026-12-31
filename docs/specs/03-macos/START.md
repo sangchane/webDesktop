@@ -105,3 +105,9 @@
 - 맥 커서: 넘어간 동안 멈춰 있고, 돌아오면 끝에서 다시 움직이는가(`CGAssociateMouseAndMouseCursorPosition`).
 - 한/영: Windows 자판의 한/영 → 맥 Ctrl+Space(「이전 입력 소스」 단축키가 켜져 있어야), 맥 Caps Lock → Windows 한/영.
 - 휠 방향·속도, 끌기, 두 번 누르기.
+
+### 2026-12-31 — 맥 에이전트를 바꾸는 법이 바뀌었다(DL-32, `docs/specs/09-live-update/SPEC.md`)
+- **`scripts/update-mac.sh` 하나로 한다.** 빌드 → 같은 인증서로 서명 → 새 판을 옛 판 옆에 켠다. 열린 원격 화면은 끊기지 않는다. 위에 적힌 `launchctl bootout`·`bootstrap` 순서는 끊기므로 쓰지 않는다.
+- 새 판은 허브에 붙기 전에 손쉬운 사용·화면 기록 권한을 보고 화면을 한 번 연다. 안 되면 물러나고 옛 판이 그대로 일한다. 까닭은 `~/Library/Application Support/WebDesktop/logs/fatal.log`.
+- 바꾼 뒤 launchd 이름은 `com.webdesktop.agent.<숫자>` 다. 다시 로그인하면 원래 이름으로 켜진다.
+- 이 기능이 없는 판에서 처음 바꿀 때 한 번은 끊긴다.

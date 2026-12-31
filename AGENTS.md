@@ -14,6 +14,7 @@
 - 제품 코드는 전부 Rust 다 — 허브·웹앱·에이전트(사용자 원문 2026-11-23 「RUST 기반으로 … 웹앱」, 다시 확인 같은 날 「rust로 만들어 달라그랬잖아」). 웹앱은 `crates/web`(Leptos CSR → wasm, trunk). TypeScript·JS 는 시험·점검 도구(`tools/`)에만. 예외는 `tools/research/`(Python) — PC 에서만 도는 정리 도구라 배포물에 들어가지 않는다(DL-27).
 - GitHub: origin = https://github.com/sangchane/webDesktop (공개 저장소, 사용자 2026-11-24 「여기에 푸시해」). 이 저장소만 `sangchane` 계정(로컬 git 설정 — Git Credential Manager), 다른 저장소는 gh 의 `kimsangchan`. 커밋하면 묻지 않고 `git push`. 비밀(.env·.dev.vars)은 올리지 않는다(.gitignore).
 - 배포는 묻지 않고 한다(사용자 2026-11-23 「배포는 니가 알아서해 묻지말고」). 순서: 커밋 → `crates/hub`·`crates/app` 에서 `npx wrangler deploy` → `node tools/check-access.mjs` → `ACCESS OK`. 실패하면 `npx wrangler rollback` 으로 직전 판. 배포한 판 ID 는 NEXT.md 에.
+- 에이전트를 새 판으로 바꿀 때 열린 원격 화면을 끊지 않는다(사용자 2026-12-31 「끊어지면 내가 작업을 못 하잖아」). 맥은 `scripts/update-mac.sh`, Windows 는 새 실행 파일의 `--install`. `launchctl bootout`·`kickstart`, 서비스 멈추기로 바꾸지 않는다(DL-32).
 - 정리 도구: `tools/research/` — `collect.py`(모으기) `track.py`(정리) `hub.py`(보관함과 주고받기) `claude_log.py`(Claude 기록 읽기) `data.py`(자료 위치). 부르는 법은 `.claude/skills/{track,collect}/SKILL.md`. 모은 자료·캡처·목록은 저장소에 넣지 않는다(공개 저장소). 위치는 `~/.webdesktop-research-dir`.
 - 상수(상한·기간·임계)는 `03-prd.md` 상수 표가 단일 출처. 코드는 이름으로 옮긴다.
 - 사용자가 쓰는 PC 를 시험하려고 조작하지 않는다(소리·창·앱·붙여넣기·잠그기). 소리는 켜지 않는다(사용자 2026-12-23 「뭘 이렇게 제어를 막 하는거야 사운드는 켜지마라」).

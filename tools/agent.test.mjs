@@ -98,9 +98,9 @@ test('다시 실행하면 코드 없이 저장한 키로 붙음, 기기는 하�
   assert.equal((await api('/api/devices')).body.length, 1);
 });
 
-test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, 입력 → input.applied', async (t) => {
+/** 시험 브라우저로 이 PC 화면을 연다. 웹앱(session.rs)과 같은 꼴. */
+async function openScreen(t, viewer_id) {
   const dev = (await api('/api/devices')).body[0];
-  const viewer_id = 'viewer-e2e';
   const tk = (await api('/api/ws-ticket', { method: 'POST', body: { viewer_id } })).body;
   const v = open(`${tk.hub_ws_url}?ticket=${tk.ticket}`);
   await v.opened;
@@ -113,7 +113,7 @@ test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, �
     v.ws.close();
   });
 
-  browser = await chromium.launch();
+  browser ??= await chromium.launch();
   const page = await browser.newPage();
   await page.exposeFunction('toHub', (m) => v.ws.send(JSON.stringify(m)));
   // 웹앱(session.rs)과 같은 꼴: recvonly 영상 + input·control 채널, 뷰어가 offer. 같은 PC 라 TURN 없이 호스트 후보로.
@@ -137,6 +137,11 @@ test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, �
   v.ws.send(JSON.stringify({ t: 'signal.offer', session_id: s.session_id, sdp: offer }));
   const answer = await until(v, (m) => m.t === 'signal.answer', 20_000);
   await page.evaluate((sdp) => window.pc.setRemoteDescription({ type: 'answer', sdp }), answer.sdp);
+  return { page, answer };
+}
+
+test('실제 화면: 뷰어 offer → 에이전트 answer → H.264 프레임, 입력 → input.applied', async (t) => {
+  const { page, answer } = await openScreen(t, 'viewer-e2e');
   // 뷰어 jitter 버퍼를 최소로 — 에이전트가 playout-delay 확장을 받아 준다(지연 개선 2026-11-24).
   assert.match(answer.sdp, /playout-delay/, 'answer 에 playout-delay 확장');
 
@@ -296,6 +301,41 @@ test('패널: 화면을 열지 않은 뷰어의 복사가 실제 에이전트에
   assert.ok(lines.length > 0);
   for (const f of lines) assert.deepEqual(Object.keys(f).filter((k) => !['event', 'req_id', 'action', 'error'].includes(k)), []);
   v.ws.close();
+});
+
+test('새 판이 붙어도 열린 화면은 끊기지 않고, 화면을 닫으면 옛 판이 끝난다 (DL-32)', async (t) => {
+  const { page } = await openScreen(t, 'viewer-update');
+  await page.evaluate(() => window.input.readyState === 'open' || new Promise((r) => (window.input.onopen = r)));
+  await page.evaluate(() => {
+    window.states = [];
+    window.pc.oniceconnectionstatechange = () => window.states.push(window.pc.iceConnectionState);
+    window.input.onclose = () => window.states.push('input closed');
+  });
+  const received = () => page.evaluate(async () => [...(await window.pc.getStats()).values()].find((x) => x.type === 'transport').packetsReceived);
+  const old = running.at(-1);
+  const twin = agent();
+  twin.p.stdin.end();
+  await waitFor('옛 판이 넘김', () => old.out.includes('새 에이전트에 넘겼습니다'));
+  await waitFor('새 판이 켜짐', online);
+  // 끊긴 것을 브라우저가 알 만큼(수 초) 기다린다.
+  const n = await received();
+  await new Promise((r) => setTimeout(r, 8000));
+  assert.deepEqual(await page.evaluate(() => window.states.filter((s) => s !== 'completed' && s !== 'connected')), [], '한 번도 끊기지 않음');
+  assert.ok((await received()) > n, '옛 판이 계속 보냄');
+  assert.equal(old.p.exitCode, null, '옛 판이 살아 있음');
+  // 화면이 찍히는 PC 면 입력도 옛 판이 계속 받는다.
+  const applied = await page.evaluate(async () => {
+    window.input.send(JSON.stringify({ t: 'key', seq: 99, hid_usage: 0x94, down: true }));
+    await new Promise((r) => setTimeout(r, 2000));
+    return { ok: window.applied.some((a) => a.seq === 99), video: document.querySelector('video')?.videoWidth > 0 };
+  });
+  console.log(`넘긴 뒤 화면 ${applied.video}, 입력 반영 ${applied.ok}`);
+  assert.equal(applied.ok, applied.video);
+  // 권한 요청 자리는 새 판이 가져갔다.
+  await waitFor('새 판이 권한 요청 자리를 가짐', async () => (await curlAsk(HOOK, [])).status === 403);
+  await page.evaluate(() => window.pc.close());
+  await waitFor('화면을 닫으면 옛 판이 끝남', () => old.p.exitCode === 0, 40_000);
+  await waitFor('켜짐 유지', online);
 });
 
 test('같은 기기로 두 번째 에이전트가 붙으면 앞 에이전트가 끝남', async () => {

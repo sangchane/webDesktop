@@ -8,6 +8,7 @@ use proto::{Control, EndReason, IceServer, Input, WsMsg};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use str0m::change::SdpOffer;
 use str0m::channel::ChannelId;
@@ -41,9 +42,9 @@ pub fn start(
     ice: Vec<IceServer>,
     gen: u64,
     out: UnboundedSender<(u64, WsMsg)>,
-) -> mpsc::Sender<Cmd> {
+) -> (mpsc::Sender<Cmd>, JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    let join = std::thread::spawn(move || {
         let send = |m: WsMsg| {
             let _ = out.send((gen, m));
         };
@@ -64,7 +65,7 @@ pub fn start(
             send(WsMsg::SessionEnd { session_id, reason });
         }
     });
-    tx
+    (tx, join)
 }
 
 /// 밖으로 나가는 길의 내 주소(패킷은 보내지 않는다 — 경로만 고른다).

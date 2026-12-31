@@ -1,13 +1,13 @@
 //! Windows 서비스(SPEC 05) — 세션 0 의 감시자. 활성 콘솔 세션에 SYSTEM 자식(`--session`)을 띄우고 지킨다.
 //! 자식이 상주 에이전트 전체(허브·세션·권한 요청)를 맡는다 — 서비스와 자식 사이 통신은 없다.
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use windows_service::service::{
     ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept,
     ServiceErrorControl, ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod,
-    ServiceInfo, ServiceStartType, ServiceState, ServiceStatus, ServiceType,
+    ServiceInfo, ServiceStartType, ServiceState, ServiceStatus, ServiceType, UserEventCode,
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
@@ -26,6 +26,11 @@ use windows_sys::Win32::System::Threading::{
 pub const NAME: &str = "WebDesktopAgent";
 /// 03 상수 표.
 const SERVICE_WATCH_SEC: u64 = 2;
+/// 새 판 설치가 멈추기 직전에 보내는 신호(사용자 정의 128~255) — 곧 오는 멈추기는 자식을 살려 둔다(DL-32).
+/// 이 신호는 일반 사용자도 보낼 수 있어 그것만으로는 끝내지 않는다. 멈추기는 관리자만 된다.
+const HANDOVER: u32 = 130;
+/// 신호 뒤 이만큼 안의 멈추기만 바꾸기로 본다.
+const HANDOVER_SEC: u64 = 10;
 /// 콘솔 세션이 바뀌는 중(WTSGetActiveConsoleSessionId 가 돌려주는 「없음」).
 const NO_SESSION: u32 = 0xFFFF_FFFF;
 /// 03 상수 표 AGENT_RECONNECT_MAX_SEC — 자식이 곧바로 끝나기를 되풀이하면(판 다름·미등록) 다시 띄우기를 이만큼까지 늦춘다.
@@ -49,6 +54,9 @@ fn service_main(_args: Vec<OsString>) {
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
+
+/// 치워 둔 옛 실행 파일 이름의 앞부분.
+const OLD_EXE: &str = "webdesktop-agent.old-";
 
 /// 돌고 있는 자식 — (세션 번호, 프로세스 핸들, 띄운 시각).
 struct Child(u32, HANDLE, Instant);
@@ -137,9 +145,19 @@ fn spawn(session: u32) -> std::io::Result<Child> {
 
 fn serve() -> windows_service::Result<()> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let armed = std::sync::Mutex::new(None::<Instant>);
     let status = service_control_handler::register(NAME, move |c| match c {
-        ServiceControl::Stop | ServiceControl::Shutdown => {
-            let _ = tx.send(());
+        ServiceControl::Stop => {
+            let at = *armed.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = tx.send(at.is_some_and(|t| t.elapsed() < Duration::from_secs(HANDOVER_SEC)));
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::Shutdown => {
+            let _ = tx.send(false);
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::UserEvent(c) if c.to_raw() == HANDOVER => {
+            *armed.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
             ServiceControlHandlerResult::NoError
         }
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
@@ -165,7 +183,7 @@ fn serve() -> windows_service::Result<()> {
     let mut last_err = String::new();
     let mut next_spawn = Instant::now();
     let mut backoff = SERVICE_WATCH_SEC;
-    loop {
+    let keep_child = loop {
         // SAFETY: 인자 없는 조회.
         let session = unsafe { WTSGetActiveConsoleSessionId() };
         if let Some(c) = &child {
@@ -206,15 +224,17 @@ fn serve() -> windows_service::Result<()> {
                 }
             }
         }
-        if rx
-            .recv_timeout(Duration::from_secs(SERVICE_WATCH_SEC))
-            .is_ok()
-        {
-            break;
+        if let Ok(keep) = rx.recv_timeout(Duration::from_secs(SERVICE_WATCH_SEC)) {
+            break keep;
         }
+    };
+    if keep_child {
+        // 새 서비스의 자식이 허브에 붙으면 이 자식은 열린 화면만 붙들다 스스로 끝난다. 핸들은 이 프로세스가 끝나며 닫힌다.
+        std::mem::forget(child);
+    } else {
+        drop(child);
     }
-    drop(child);
-    info!(event = "service.stop");
+    info!(event = "service.stop", keep_child);
     set(ServiceState::Stopped, ServiceControlAccept::empty())
 }
 
@@ -295,7 +315,65 @@ fn stop_and_wait(svc: &windows_service::service::Service) -> windows_service::Re
     Ok(())
 }
 
-/// `--install`(관리자) — 실행 파일을 Program Files 로 복사하고 서비스를 만들거나 바꿔 시작한다. 이미 있으면 새 판으로 바꾼다.
+/// 넘긴 뒤에는 서비스가 지켜보지 않는다 — 콘솔이 다른 세션으로 옮겨 갔거나 서비스가 지워졌으면 스스로 끝나야 한다.
+pub fn orphaned() -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    if std::env::args().nth(1).as_deref() != Some("--session") {
+        return false;
+    }
+    let mut mine = 0;
+    // SAFETY: 출력은 지역 변수.
+    let (ok, now) = unsafe {
+        (
+            ProcessIdToSessionId(std::process::id(), &mut mine),
+            WTSGetActiveConsoleSessionId(),
+        )
+    };
+    if ok != 0 && now != NO_SESSION && now != mine {
+        return true;
+    }
+    let svc = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+        .and_then(|m| m.open_service(NAME, ServiceAccess::QUERY_STATUS));
+    matches!(svc, Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32))
+}
+
+/// 도는 실행 파일은 덮어쓸 수 없지만 이름은 바꿀 수 있다 — 옛 것을 옆으로 치우고 새 것을 그 자리에.
+/// 치운 자리를 돌려준다(처음 설치면 None).
+fn swap_exe(me: &Path, target: &Path) -> Result<Option<PathBuf>, String> {
+    let e = |x: std::io::Error| format!("{} 바꾸기: {x}", target.display());
+    let dir = target.parent().ok_or("설치 자리가 틀림")?;
+    std::fs::create_dir_all(dir).map_err(e)?;
+    // 앞선 바꾸기가 치워 둔 것 — 아직 도는 것은 안 지워지고 다음 설치 때 지운다.
+    for f in std::fs::read_dir(dir).map_err(e)?.flatten() {
+        if f.file_name().to_string_lossy().starts_with(OLD_EXE) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+    let aside = dir.join(format!("{OLD_EXE}{}.exe", std::process::id()));
+    let had = target.exists();
+    if had {
+        std::fs::rename(target, &aside).map_err(e)?;
+    }
+    let aside = had.then_some(aside);
+    match std::fs::copy(me, target) {
+        Ok(_) => Ok(aside),
+        Err(x) => {
+            put_back(aside.as_deref(), target);
+            Err(e(x))
+        }
+    }
+}
+
+/// 새 판을 못 켰다 — 치워 둔 옛 실행 파일을 제자리로.
+fn put_back(aside: Option<&Path>, target: &Path) {
+    if let Some(a) = aside {
+        let _ = std::fs::remove_file(target);
+        let _ = std::fs::rename(a, target);
+    }
+}
+
+/// `--install`(관리자) — 실행 파일을 Program Files 로 복사하고 서비스를 만들거나 바꿔 시작한다. 이미 있으면 새 판으로 바꾸고, 열린 화면은 끊지 않는다(DL-32).
 pub fn install() -> Result<(), String> {
     let e = |what: &'static str| move |x: windows_service::Error| format!("{what}: {x}");
     let mgr = ServiceManager::local_computer(
@@ -306,43 +384,55 @@ pub fn install() -> Result<(), String> {
     let access = ServiceAccess::QUERY_STATUS
         | ServiceAccess::START
         | ServiceAccess::STOP
+        | ServiceAccess::USER_DEFINED_CONTROL
         | ServiceAccess::CHANGE_CONFIG;
     let old = mgr.open_service(NAME, access).ok();
+    let target = install_path()?;
+    let me = std::env::current_exe().map_err(|x| x.to_string())?;
+    // 파일부터 바꾼다 — 실패하면 옛 판은 멈추지도 않는다.
+    let aside = if me != target {
+        swap_exe(&me, &target)?
+    } else {
+        None
+    };
+    let had_old = old.is_some();
+    start_new(&mgr, old, access, &target).inspect_err(|_| {
+        // 실패하면 앞 판을 다시 켠다 — 멈춘 채 두면 재부팅 전까지 원격으로 못 연다.
+        if had_old {
+            put_back(aside.as_deref(), &target);
+            if let Ok(s) = mgr.open_service(NAME, access) {
+                let _ = s.start(&[] as &[&OsStr]);
+            }
+        }
+    })?;
+    // 사용자 권한 자동 시작은 이제 필요 없다(서비스 자식이 같은 기기로 붙는다).
+    super::windows::clear_autostart();
+    Ok(())
+}
+
+/// 옛 서비스를 멈추고(열린 화면은 두고) 새 실행 파일로 켠다.
+fn start_new(
+    mgr: &ServiceManager,
+    old: Option<windows_service::service::Service>,
+    access: ServiceAccess,
+    target: &Path,
+) -> Result<(), String> {
+    let e = |what: &'static str| move |x: windows_service::Error| format!("{what}: {x}");
     if let Some(s) = &old {
+        // 신호를 모르는 옛 서비스(이 판 전)는 자식도 끝낸다 — 이때 한 번만 열린 화면이 끊긴다.
+        if let Ok(c) = UserEventCode::from_raw(HANDOVER) {
+            let _ = s.notify(c);
+        }
         stop_and_wait(s).map_err(e("앞 서비스 멈추기"))?;
     }
-    // 실패하면 앞 판을 다시 켠다 — 멈춘 채 두면 재부팅 전까지 원격으로 못 연다.
-    let restore = |why: String| {
-        if let Some(s) = &old {
-            let _ = s.start(&[] as &[&OsStr]);
-        }
-        why
-    };
-    let target = install_path().map_err(restore)?;
-    let me = std::env::current_exe().map_err(|x| restore(x.to_string()))?;
-    if me != target {
-        if let Some(d) = target.parent() {
-            std::fs::create_dir_all(d)
-                .map_err(|x| restore(format!("{} 만들기: {x}", d.display())))?;
-        }
-        // 멈춘 서비스 프로세스가 아직 파일을 쥐고 있을 수 있다 — 0.5초씩 10번.
-        let mut tries = 0;
-        while let Err(x) = std::fs::copy(&me, &target) {
-            tries += 1;
-            if tries >= 10 {
-                return Err(restore(format!("{} 복사: {x}", target.display())));
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    }
-    lock_home(&crate::resident::Home::from_env().0).map_err(restore)?;
+    lock_home(&crate::resident::Home::from_env().0)?;
     let info = ServiceInfo {
         name: NAME.into(),
         display_name: "WebDesktop 에이전트".into(),
         service_type: ServiceType::OWN_PROCESS,
         start_type: ServiceStartType::AutoStart,
         error_control: ServiceErrorControl::Normal,
-        executable_path: target,
+        executable_path: target.to_owned(),
         launch_arguments: vec!["--service".into()],
         dependencies: vec![],
         account_name: None, // LocalSystem
@@ -369,10 +459,7 @@ pub fn install() -> Result<(), String> {
         command: None,
         actions: Some(vec![restart.clone(), restart.clone(), restart]),
     });
-    svc.start(&[] as &[&OsStr]).map_err(e("서비스 시작"))?;
-    // 사용자 권한 자동 시작은 이제 필요 없다(서비스 자식이 같은 기기로 붙는다).
-    super::windows::clear_autostart();
-    Ok(())
+    svc.start(&[] as &[&OsStr]).map_err(e("서비스 시작"))
 }
 
 /// `--uninstall`(관리자) — 멈추고 지운다. 설치 파일·설정(ProgramData)은 남긴다.

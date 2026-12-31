@@ -81,6 +81,9 @@ pub mod service {
     pub fn run() -> Result<(), String> {
         install()
     }
+    pub fn orphaned() -> bool {
+        false
+    }
 }
 
 /// shortcut: 키를 따로 잠그지 않고 0600 파일(주인만 읽기)에 둔다 — 로그인 창 접속(root 데몬)을 넣을 때 키체인으로.
@@ -128,23 +131,26 @@ fn xml_escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// 로그인 때 저절로 켜지는 자리(LaunchAgent). 값 = 지금 실행 파일 + `--autostart`.
-pub fn set_autostart() -> std::io::Result<()> {
-    let exe = std::env::current_exe()?;
-    let plist = format!(
+fn plist(label: &str, exe: &Path, arg: &str) -> String {
+    format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>{AGENT_LABEL}</string>
-  <key>ProgramArguments</key><array><string>{}</string><string>--autostart</string></array>
+  <key>Label</key><string>{label}</string>
+  <key>ProgramArguments</key><array><string>{}</string><string>{arg}</string></array>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Interactive</string>
 </dict>
 </plist>
 "#,
         xml_escape(&exe.to_string_lossy())
-    );
+    )
+}
+
+/// 로그인 때 저절로 켜지는 자리(LaunchAgent). 값 = 지금 실행 파일 + `--autostart`.
+pub fn set_autostart() -> std::io::Result<()> {
+    let plist = plist(AGENT_LABEL, &std::env::current_exe()?, "--autostart");
     let path = launch_agent()?;
     if std::fs::read_to_string(&path).is_ok_and(|old| old == plist) {
         return Ok(());
@@ -153,6 +159,103 @@ pub fn set_autostart() -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::write(path, plist)
+}
+
+extern "C" {
+    fn getuid() -> u32;
+}
+
+fn launchctl(args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("launchctl")
+        .args(args)
+        .output()
+        .map_err(|e| format!("launchctl: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        let why = String::from_utf8_lossy(&out.stderr);
+        Err(format!("launchctl {}: {}", args[0], why.trim()))
+    }
+}
+
+/// `launchctl list` 의 우리 일 — (이름, 돌고 있나). 줄 꼴: 「PID 또는 -」 탭 「끝난 값」 탭 「이름」.
+fn jobs(list: &str) -> Vec<(&str, bool)> {
+    list.lines()
+        .filter_map(|l| {
+            let mut c = l.split('\t');
+            let (pid, name) = (c.next()?, c.nth(1)?);
+            let ours = name.strip_prefix(AGENT_LABEL)?;
+            (ours.is_empty() || ours.starts_with('.')).then_some((name, pid != "-"))
+        })
+        .collect()
+}
+
+/// 새 판이 물러나는지 보는 시간 — 권한 확인과 화면 한 번 열기보다 넉넉히.
+const UPDATE_WATCH: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// `--update` — 이 실행 파일을 옛 판 옆에 launchd 의 다른 이름으로 켠다. 옛 판을 내리지 않는다(bootout 은 열린 화면을 끊는다).
+/// 다음 로그인부터는 LaunchAgent 의 원래 이름으로 켜진다(`set_autostart` 가 적어 둔 같은 경로).
+/// shortcut: 바꾸는 순간 옛 판의 허브 연결이 마침 끊겨 있었으면 옛 판이 다시 붙어 새 판을 밀어낸다 — 그러면 다시 `--update`.
+pub fn update() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // SAFETY: 인자 없는 조회, 실패하지 않는다.
+    let domain = format!("gui/{}", unsafe { getuid() });
+    for (name, running) in jobs(&launchctl(&["list"])?) {
+        // 앞선 바꾸기가 남긴, 이미 끝난 일.
+        if !running && name != AGENT_LABEL {
+            let _ = launchctl(&["bootout", &format!("{domain}/{name}")]);
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let label = format!("{AGENT_LABEL}.{now}");
+    let file = std::env::temp_dir().join(format!("{label}.plist"));
+    let mut job = plist(&label, &exe, "--handover");
+    // launchd 는 이 셸의 환경을 물려주지 않는다 — 시험 폴더면 새 판도 그 폴더로.
+    if let Some(home) = std::env::var_os("WEBDESKTOP_HOME") {
+        let home = xml_escape(&home.to_string_lossy());
+        job = job.replace(
+            "</dict>",
+            &format!("  <key>EnvironmentVariables</key><dict><key>WEBDESKTOP_HOME</key><string>{home}</string></dict>\n</dict>"),
+        );
+    }
+    std::fs::write(&file, job).map_err(|e| e.to_string())?;
+    let r = launchctl(&["bootstrap", &domain, &file.to_string_lossy()]);
+    let _ = std::fs::remove_file(&file);
+    r?;
+    let until = std::time::Instant::now() + UPDATE_WATCH;
+    while std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if !jobs(&launchctl(&["list"])?).contains(&(label.as_str(), true)) {
+            let _ = launchctl(&["bootout", &format!("{domain}/{label}")]);
+            return Err("새 판이 물러났습니다 — 까닭은 logs/fatal.log 의 `--handover` 줄".into());
+        }
+    }
+    Ok(())
+}
+
+/// 새 판이 화면을 찍고 입력을 넣을 수 있나 — 확인 창을 띄우지 않고 본다.
+/// 권한 값만 믿지 않고 한 번 열어 본다(2026-12-24: 거절돼도 `screen:true` 로 나온 적이 있다).
+pub fn can_take_over() -> Result<(), String> {
+    use objc2_core_graphics::CGPreflightScreenCaptureAccess;
+    // SAFETY: 인자 없는 조회 — None 이면 창을 띄우지 않는다.
+    if !unsafe { AXIsProcessTrustedWithOptions(std::ptr::null()) } {
+        return Err("손쉬운 사용 권한이 없습니다".into());
+    }
+    if !CGPreflightScreenCaptureAccess() {
+        return Err("화면 기록 권한이 없습니다".into());
+    }
+    // 꺼진 화면은 깨운다. 깨워 두기는 이 실이 끝나면 풀린다.
+    std::thread::spawn(|| {
+        if matches!(desktop::follow_input(), Ok(Some(_))) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        capture::Capturer::new().map(drop)
+    })
+    .join()
+    .map_err(|_| "화면 열기가 멈춤".to_owned())?
+    .map_err(|e| format!("화면을 열지 못함: {e}"))
 }
 
 /// 맥은 관리자 설치(UAC)가 없다.
@@ -206,6 +309,19 @@ mod tests {
     #[test]
     fn protect_round_trip() {
         assert_eq!(unprotect(&protect(b"seed").unwrap()).unwrap(), b"seed");
+    }
+
+    /// 비슷한 이름의 남의 일은 건드리지 않는다.
+    #[test]
+    fn jobs_are_only_ours() {
+        let list = "PID\tStatus\tLabel\n2076\t0\tcom.webdesktop.agent\n-\t0\tcom.webdesktop.agent.17\n9\t0\tcom.webdesktop.agents\n-\t0\tcom.apple.x\n";
+        assert_eq!(
+            jobs(list),
+            [
+                ("com.webdesktop.agent", true),
+                ("com.webdesktop.agent.17", false)
+            ]
+        );
     }
 
     #[test]
