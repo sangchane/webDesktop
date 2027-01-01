@@ -8,7 +8,7 @@ M · dev:build · SPEC 09 끊지 않고 에이전트 바꾸기(FR-027, DL-32) �
 - 주의: 사용자가 쓰는 PC 의 단추·소리를 시험 삼아 누르지 않는다(AGENTS.md).
 - 주의: 자료 폴더 `C:\ProgramData\WebDesktop` 는 SYSTEM·Administrators 만 — 로그는 관리자 PowerShell 로. 에이전트 실행 파일은 모르는 인자를 받아도 상주로 켜진다.
 - 시험: `scripts/verify.ps1`, `node --test tools/hub.test.mjs`(31)·`tools/vault.test.mjs`(11)·`tools/agent.test.mjs`(9, 맥은 `AGENT_PROFILE=release AGENT_TARGET_DIR=<임시 폴더>` — 안 주면 상주 에이전트 파일을 덮어쓴다)·`tools/web.test.mjs`(17, 화면 검사는 `UI_CHECK=<dev 플러그인>/skills/ui/scripts/ui-check.mjs` 를 줘야 돈다) — 같은 포트라 차례로. `node tools/check-access.mjs`. `PATH` 에 `~/.cargo/bin`.
-- 배포판: 허브 afe48d2a(직전 19e0d48c) · 웹앱 658611de(직전 ecc87f2d) · 설치 파일 R2 `webdesktop-releases/windows/webdesktop-agent.exe` sha256 68e9c822…(함께 쓰기 DL-30, 직전 66c82c74…, 사본 `target/agent-prev/66c82c74.exe`) · 이 PC 서비스 `WebDesktopAgent` 도 68e9c822(2026-12-30 설치).
+- 배포판: 허브 afe48d2a(직전 19e0d48c) · 웹앱 658611de(직전 ecc87f2d) · 설치 파일 R2 `webdesktop-releases/windows/webdesktop-agent.exe` sha256 c356c18d…(모니터 깨우기 DL-33, 직전 68e9c822…, 사본 `target/agent-prev/68e9c822.exe`) · 이 PC 서비스 `WebDesktopAgent` 도 c356c18d(2027-01-01 설치, DL-32 포함).
 - 남은 확인(옛): SPEC 05 리뷰에서 미룬 것(자식 토큰 특권 줄이기, Downloads 에서 관리자로 켤 때 DLL 끼워 넣기, 바탕 화면 핸들 1개 누수), Ctrl 눌림 재발 시 `input.stuck_mods`, T11 SC-006, FR-010, T12 uptime.
 - 보관함: PC 도구는 `tools/research/`(`track`·`collect` 스킬), 자료는 저장소 밖(`~/.webdesktop-research-dir`). DL-27 전 허브(12d0cf1b)로는 되돌리지 않는다(목록이 500), 열쇠는 `~/.webdesktop-vault-key`(허브 비밀 VAULT_TOKEN 과 같은 값, 저장소·글에 적지 않는다).
 - 맥: 덮개를 닫으면 캡처할 모니터가 없어 영상이 안 온다(덮개 열기·더미 플러그·가상 모니터). 화면 기록 권한이 없어도 빈 화면이고 이유가 안 뜬다.
