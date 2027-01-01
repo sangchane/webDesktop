@@ -2,11 +2,17 @@
 //! SYSTEM 으로 돌 때만 Winlogon 을 열 수 있다. 사용자 권한이면 Err 이고 지금처럼 Default 에 머문다.
 use std::cell::Cell;
 use windows_sys::Win32::Foundation::GENERIC_ALL;
+use windows_sys::Win32::System::Power::{
+    SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+};
 use windows_sys::Win32::System::StationsAndDesktops::{
     CloseDesktop, GetThreadDesktop, GetUserObjectInformationW, OpenInputDesktop, SetThreadDesktop,
     HDESK, UOI_NAME,
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT,
+};
 
 thread_local! {
     /// 이 실이 연 바탕 화면 — 다음에 옮길 때 닫는다.
@@ -75,6 +81,30 @@ pub fn follow_input() -> std::io::Result<Option<String>> {
         unsafe { CloseDesktop(old) };
     }
     Ok(Some(want))
+}
+
+/// 꺼진 모니터를 켜고, 이 실이 끝날 때까지 꺼지지 않게 한다. 모니터가 꺼져 있으면 DXGI 복제는 열리기만 하고 한 장도 안 준다(2027-01-01).
+/// 켜 두기 요청만으로는 이미 꺼진 모니터가 안 켜진다 — 마우스를 한 칸 갔다 되돌린다.
+pub fn wake() {
+    let step = |dx| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let moves = [step(1), step(-1)];
+    // SAFETY: moves 는 호출 동안 살아 있다.
+    unsafe {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+        SendInput(2, moves.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+    }
 }
 
 #[cfg(test)]

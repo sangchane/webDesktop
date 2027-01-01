@@ -313,6 +313,9 @@ fn run(
             }
             // 못 열면 1초 뒤 다시, 로그는 한 번만(앞 도우미가 복제를 쥐고 있거나 화면이 잠김).
             if cap.is_none() && now >= cap_retry {
+                // 맥은 follow_input 이 깨운다.
+                #[cfg(windows)]
+                crate::platform::desktop::wake();
                 match Capturer::new() {
                     #[cfg_attr(not(windows), allow(unused_mut))]
                     Ok(mut c) => {
