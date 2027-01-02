@@ -74,6 +74,7 @@ DataChannel 메시지 (뷰어↔도우미, JSON 글 `{t:…}` — DL-12, `proto`
 | D-06 | control | `host.state` | desktop(default/winlogon/loginwindow), perm | FR-008·009·014 |
 | D-07 | input | `sas` | seq | FR-008 Ctrl+Alt+Del |
 | D-08 | control | `input.applied` | seq, rtp_ts(입력 반영 뒤 첫 인코딩 프레임의 RTP 타임스탬프) | SC-003 측정 |
+| D-09 | control | `picture` | why: `lid_closed`·`no_permission`·`other`, 다시 찍히면 null. 까닭이 바뀔 때만 | DL-34 |
 
 ## OpenAPI 스케치
 ```yaml

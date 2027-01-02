@@ -772,13 +772,27 @@ impl Validate for Input {
     }
 }
 
-/// 채널 `control` (이번 범위는 D-08 만).
+/// 호스트가 화면을 못 찍는 까닭 (D-09).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NoPicture {
+    /// 맥북 덮개가 닫혀 켜진 모니터가 없다.
+    LidClosed,
+    /// 맥의 화면 기록 권한이 없다.
+    NoPermission,
+    Other,
+}
+
+/// 채널 `control` (이번 범위는 D-08·D-09).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "t")]
 pub enum Control {
     /// D-08 도우미→뷰어: 입력 반영 뒤 첫 인코딩 프레임의 RTP 타임스탬프.
     #[serde(rename = "input.applied")]
     InputApplied { seq: u32, rtp_ts: u32 },
+    /// D-09 도우미→뷰어: 화면을 못 찍고 있는 까닭. 다시 찍히면 null.
+    #[serde(rename = "picture")]
+    Picture { why: Option<NoPicture> },
 }
 
 impl Validate for Control {

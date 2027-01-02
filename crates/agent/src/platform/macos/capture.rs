@@ -7,6 +7,7 @@ use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
 use objc2_core_graphics::{
     CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGMainDisplayID,
+    CGPreflightScreenCaptureAccess,
 };
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{
@@ -19,8 +20,10 @@ use objc2_foundation::{
 };
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCFrameStatus, SCShareableContent, SCStream, SCStreamConfiguration,
-    SCStreamDelegate, SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
+    SCStreamDelegate, SCStreamErrorCode, SCStreamFrameInfoStatus, SCStreamOutput,
+    SCStreamOutputType,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -191,12 +194,28 @@ fn capture_size(points: (usize, usize), pixels: (usize, usize)) -> (usize, usize
     }
 }
 
+/// macOS 가 이 프로세스의 녹화를 거절한 적이 있나.
+static DECLINED: AtomicBool = AtomicBool::new(false);
+
+/// 권한은 있는데 거절됐다 — 다시 시작해야 풀린다(DL-34).
+/// replayd 는 녹화 앱을 실행 파일 경로 하나로 세고, 같은 경로의 두 프로세스가 말을 걸면 연결을 서로 뺏는다.
+/// 그 사이 옛 판이 끝나면 새 판의 요청을 이미 끝난 옛 판의 번호로 확인해 계속 거절한다(2027-01-02 시스템 로그).
+pub fn stuck() -> bool {
+    DECLINED.load(Ordering::Relaxed) && CGPreflightScreenCaptureAccess()
+}
+
 /// 찍을 수 있는 화면 목록. 화면 기록 권한이 없으면 여기서 거절된다.
 fn shareable() -> Result<Retained<SCShareableContent>, String> {
     let (tx, rx) = mpsc::channel();
     let done = RcBlock::new(move |c: *mut SCShareableContent, e: *mut NSError| {
         // SAFETY: 완료 처리기가 준 객체 — 참조 수를 하나 늘려 가진다.
-        let r = unsafe { Retained::retain(c) }.ok_or_else(|| err(e));
+        let r = unsafe { Retained::retain(c) }.ok_or_else(|| {
+            // SAFETY: SCK 가 준 오류(없으면 null).
+            let declined = unsafe { e.as_ref() }
+                .is_some_and(|e| e.code() == SCStreamErrorCode::UserDeclined.0);
+            DECLINED.store(declined, Ordering::Relaxed);
+            err(e)
+        });
         let _ = tx.send(SendBox(r));
     });
     // SAFETY: 블록은 SCK 가 복사해 가진다.
@@ -213,12 +232,6 @@ fn find_display(id: u32) -> Result<Retained<SCDisplay>, String> {
         .iter()
         .find(|d| unsafe { d.displayID() } == id)
         .ok_or("기본 모니터를 찾지 못함".into())
-}
-
-/// 찍을 수 있나 — 찍기를 시작하지는 않는다. macOS(replayd)는 녹화 앱을 실행 파일 경로로 갈라서,
-/// 같은 경로의 옛 판이 살아 있으면 시작 응답이 옛 판으로 간다(2026-12-31 실제 맥).
-pub fn probe() -> Result<(), String> {
-    find_display(main_display().id).map(drop)
 }
 
 impl Capturer {

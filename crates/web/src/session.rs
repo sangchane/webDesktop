@@ -7,7 +7,9 @@ use crate::measure::{self, Meter};
 use crate::shot;
 use js_sys::{Function, Reflect, JSON};
 use leptos::prelude::*;
-use proto::{parse, Control, EndReason, ErrorType, Input, NetPath, SessionReq, SessionResp, WsMsg};
+use proto::{
+    parse, Control, EndReason, ErrorType, Input, NetPath, NoPicture, SessionReq, SessionResp, WsMsg,
+};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -39,6 +41,8 @@ pub struct Ui {
     /// 여는 중 어디까지 왔나 — 0 시작, 1 기기 찾음, 2 연결됨(첫 화면을 기다림).
     pub step: RwSignal<u8>,
     pub path: RwSignal<Option<NetPath>>,
+    /// 기기가 지금 화면을 못 찍는 까닭(D-09). 다시 찍히면 None.
+    pub no_picture: RwSignal<Option<NoPicture>>,
 }
 
 struct Live {
@@ -162,13 +166,17 @@ async fn try_open(
     });
     LIVE.with(|l| *l.borrow_mut() = Some(live.clone()));
 
-    // D-08 — 입력이 반영된 프레임의 RTP 타임스탬프.
+    // D-08 — 입력이 반영된 프레임의 RTP 타임스탬프. D-09 — 화면을 못 찍는 까닭.
     let on_control = Closure::<dyn Fn(MessageEvent)>::new(|e: MessageEvent| {
         let (Some(live), Some(t)) = (current(), e.data().as_string()) else {
             return;
         };
-        if let Ok(Control::InputApplied { seq, rtp_ts }) = parse::<Control>(&t) {
-            live.meter.borrow_mut().applied(seq, rtp_ts);
+        match parse::<Control>(&t) {
+            Ok(Control::InputApplied { seq, rtp_ts }) => {
+                live.meter.borrow_mut().applied(seq, rtp_ts)
+            }
+            Ok(Control::Picture { why }) => live.ui.no_picture.set(why),
+            Err(_) => {}
         }
     });
     control.set_onmessage(Some(on_control.into_js_value().unchecked_ref()));
@@ -220,8 +228,14 @@ async fn try_open(
     // 기기가 연결에는 답해도 화면을 못 읽으면(맥 잠자기·덮개 닫힘·화면 기록 권한) 영상이 오지 않는다 — 끝없이 「여는 중」에 두지 않는다.
     let l = live.clone();
     let wait = Closure::once_into_js(move || {
-        if l.first_frame_ms.get().is_none() {
-            end_if(&l.session_id, errors::NO_FRAME);
+        // 화면을 나갔으면 ui 신호가 이미 없어져 읽는 순간 앱이 멈춘다 — 지금 세션일 때만.
+        let mine = current().is_some_and(|c| Rc::ptr_eq(&c, &l));
+        if mine && l.first_frame_ms.get().is_none() {
+            let why = l.ui.no_picture.get_untracked();
+            end_if(
+                &l.session_id,
+                why.map_or(errors::NO_FRAME, errors::no_picture),
+            );
         }
     });
     let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(

@@ -266,6 +266,9 @@ pub enum Stop {
     Upgrade,
     /// 같은 기기의 다른 연결이 이 연결을 대신함(에이전트 두 개).
     Replaced,
+    /// macOS 가 이 프로세스의 녹화를 막아 다시 시작해야 함(DL-34).
+    #[cfg(target_os = "macos")]
+    Restart,
 }
 
 enum Outcome {
@@ -534,6 +537,12 @@ async fn connect(
                 let m = serde_json::to_string(&m).expect("WsMsg 직렬화");
                 if let Err(e) = ws.send(Message::text(m)).await {
                     return Outcome::Retry { healthy, why: e.to_string() };
+                }
+                // 방금 끝남을 알렸으니 뷰어의 「다시 연결」은 새로 시작한 쪽이 받는다.
+                #[cfg(target_os = "macos")]
+                if sessions.live.is_empty() && platform::capture::stuck() {
+                    let _ = ws.close(None).await;
+                    return Outcome::Stop(Stop::Restart);
                 }
             }
             Some(m) = panel.rx.recv() => {

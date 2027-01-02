@@ -352,6 +352,19 @@ test('새 판이 붙어도 열린 화면은 끊기지 않고, 화면을 닫으�
     const m = await framesOf(second);
     await waitFor('옛 판이 끝나도 새 화면이 이어짐', async () => (await framesOf(second)) > m + 10);
     await second.evaluate(() => window.pc.close());
+    // macOS 가 새 판의 녹화를 옛 판 번호로 확인해 막는 일이 있다 — 그러면 그 화면은 끝나고, 다시 연결하면 나온다(DL-34).
+    let frames = 0;
+    for (let i = 0; i < 2 && !frames; i++) {
+      await waitFor('켜짐', online);
+      const { page: third } = await openScreen(t, `viewer-after-old-${i}`);
+      for (let k = 0; k < 20 && !frames; k++) {
+        await new Promise((r) => setTimeout(r, 300));
+        frames = await framesOf(third);
+      }
+      if (!frames) console.log('첫 번에 막힘 — 다시 연결');
+      await third.evaluate(() => window.pc.close());
+    }
+    assert.ok(frames > 0, '옛 판이 끝난 뒤 새로 연 화면');
   }
   await waitFor('켜짐 유지', online);
 });

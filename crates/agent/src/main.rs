@@ -233,6 +233,13 @@ fn main() -> ExitCode {
                 }
                 println!("허브가 이 PC 를 모릅니다(지웠거나 폐기함). 웹앱에서 새 코드를 받아 다시 등록하세요.");
             }
+            #[cfg(target_os = "macos")]
+            Stop::Restart => {
+                tracing::warn!(event = "agent.restart");
+                drop(_guard);
+                say_err!("다시 시작하지 못했습니다: {}", platform::restart());
+                return ExitCode::FAILURE;
+            }
             Stop::Upgrade => {
                 say_err!("허브와 판이 다릅니다. 에이전트를 새 판으로 바꾸세요.");
                 return ExitCode::from(3);

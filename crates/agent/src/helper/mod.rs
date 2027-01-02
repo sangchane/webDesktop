@@ -4,7 +4,7 @@ mod stun;
 pub(crate) mod video;
 
 use crate::platform::{capture::Capturer, inject::Injector};
-use proto::{Control, EndReason, IceServer, Input, WsMsg};
+use proto::{Control, EndReason, IceServer, Input, NoPicture, WsMsg};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -31,6 +31,9 @@ pub enum Cmd {
 
 /// 03 상수 표 — 처음 연결까지, 또는 끊긴 채로 이만큼 지나면 세션을 끝낸다(캡처·인코딩·화면 복제를 놓는다).
 pub const SESSION_DEAD_SEC: u64 = 30;
+
+/// 03 상수 표 — 화면을 이만큼 계속 못 열면 뷰어에 까닭을 알린다.
+const NO_PICTURE_AFTER_SEC: u64 = 1;
 
 /// 화면 한 장을 보낸 뒤 다음 장까지 적어도 이만큼은 UDP 를 받는다.
 const RECV_GAP: Duration = Duration::from_millis(5);
@@ -146,7 +149,9 @@ fn run(
     let mut cap: Option<Capturer> = None;
     let mut desk_warned = false;
     let mut cap_retry = Instant::now();
-    let mut cap_warned = false;
+    // 화면을 못 열기 시작한 때와 뷰어에 알린 까닭.
+    let mut cap_lost: Option<Instant> = None;
+    let mut told: Option<NoPicture> = None;
     let mut video = Video::new();
     let mut inj = Injector::default();
     crate::platform::inject::release_stuck_mods();
@@ -326,12 +331,31 @@ fn run(
                             video.set_device(c.device());
                         }
                         cap = Some(c);
-                        cap_warned = false;
+                        cap_lost = None;
                     }
                     Err(e) => {
+                        #[cfg(target_os = "macos")]
+                        if crate::platform::capture::stuck() {
+                            warn!(event = "capture.stuck", session_id, why = %e);
+                            return Ok(Some(EndReason::Failed));
+                        }
                         cap_retry = now + Duration::from_secs(1);
-                        if !std::mem::replace(&mut cap_warned, true) {
+                        if cap_lost.is_none() {
                             warn!(event = "capture.open_failed", why = %e);
+                        }
+                        cap_lost.get_or_insert(now);
+                    }
+                }
+                let why = cap_lost
+                    .filter(|t| now - *t >= Duration::from_secs(NO_PICTURE_AFTER_SEC))
+                    .map(|_| crate::platform::no_picture());
+                if why != told {
+                    // 채널이 아직 안 열렸으면 다음 시도 때 다시.
+                    if let Some(mut ch) = chans.control.and_then(|id| rtc.channel(id)) {
+                        let m = serde_json::to_string(&Control::Picture { why })?;
+                        if ch.write(false, m.as_bytes()).unwrap_or(false) {
+                            info!(event = "picture.told", session_id, ?why);
+                            told = why;
                         }
                     }
                 }

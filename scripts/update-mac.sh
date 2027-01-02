@@ -10,5 +10,9 @@ trap '[ -f "$EXE.prev" ] && mv -f "$EXE.prev" "$EXE"; echo "바꾸지 못했습�
 cargo build -q -p agent --release
 # 늘 같은 인증서로 — 서명이 바뀌면 화면 기록·손쉬운 사용 권한이 끊긴다.
 codesign --force --sign "Apple Development" --identifier com.webdesktop.agent "$EXE"
+# 쓰던 판과 같은 신원이 아니면 권한이 따라오지 않는다 — 바꾸기 전에 멈춘다.
+if [ -f "$EXE.prev" ]; then
+  codesign -v -R="$(codesign -d -r- "$EXE.prev" 2>/dev/null | sed -n 's/^designated => //p')" "$EXE"
+fi
 "$EXE" --update
 rm -f "$EXE.prev"

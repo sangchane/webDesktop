@@ -18,6 +18,8 @@ const HID = { enter: 0x28, esc: 0x29, ctrl: 0xe0, c: 0x06 };
 
 let browser, host, desk, phone, agent, deviceId;
 const toAgent = []; // 에이전트가 받은 메시지
+const pageErrors = [];
+let cancelledAt = 0; // 첫 화면 전에 취소한 때
 const stats = []; // 뷰어가 보낸 session.viewer_stats
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -46,6 +48,7 @@ async function startHost() {
       const s = (window.sessions[sid] = { pc, inputs: [] });
       pc.ondatachannel = (e) => {
         if (e.channel.label === 'input') e.channel.onmessage = (m) => s.inputs.push(JSON.parse(m.data));
+        else s.control = e.channel;
       };
       pc.onicecandidate = (e) => e.candidate?.candidate && window.hostCandidate(sid, e.candidate.candidate);
       const c = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
@@ -56,7 +59,10 @@ async function startHost() {
       }, 33);
       const stream = c.captureStream(30);
       await pc.setRemoteDescription({ type: 'offer', sdp });
-      pc.addTrack(stream.getVideoTracks()[0], stream);
+      s.track = stream.getVideoTracks()[0];
+      // dark: 연결은 되지만 화면을 못 찍는 호스트 — 영상 줄만 열고 그림은 보내지 않는다.
+      if (window.dark) pc.getTransceivers()[0].direction = 'sendonly';
+      else pc.addTrack(s.track, stream);
       await pc.setLocalDescription(await pc.createAnswer());
       return pc.localDescription.sdp;
     };
@@ -85,7 +91,10 @@ function wireAgent() {
 async function viewerPage(opts) {
   const ctx = await browser.newContext({ extraHTTPHeaders: { 'cf-access-jwt-assertion': jwt() }, ...opts });
   const page = await ctx.newPage();
-  page.on('pageerror', (e) => console.log('웹앱 오류:', e.message));
+  page.on('pageerror', (e) => {
+    pageErrors.push(e.message);
+    console.log('웹앱 오류:', e.message);
+  });
   page.on('websocket', (ws) =>
     ws.on('framesent', (f) => {
       try {
@@ -485,6 +494,41 @@ test('끊기 → 에이전트에 viewer_closed, 목록으로', async () => {
   );
 });
 
+test('맥 덮개가 닫혀 화면이 없으면 30초를 기다리지 않고 까닭을 보이고, 덮개를 열면 화면이 나온다 (DL-34)', async () => {
+  const n = toAgent.filter((m) => m.t === 'session.start').length;
+  const picture = (sid, why) => host.evaluate(([sid, why]) => window.sessions[sid].control.send(JSON.stringify({ t: 'picture', why })), [sid, why]);
+  const told = '맥 덮개가 닫혀 있습니다. 덮개를 열어야 화면이 나옵니다';
+  await host.evaluate(() => (window.dark = true));
+  // 첫 화면 전에 취소한 세션 — 30초 뒤 그 세션의 시한이 앱을 멈추지 않는지는 맨 끝 시험이 본다.
+  await phone.locator(`[data-open="${deviceId}"]`).click();
+  await eventually(() => sessionOf(n), '취소할 세션');
+  await phone.getByRole('button', { name: '취소' }).click();
+  cancelledAt = Date.now();
+  await phone.locator(`[data-open="${deviceId}"]`).click();
+  const sid = await eventually(() => sessionOf(n + 1), '세션');
+  await eventually(() => host.evaluate((sid) => window.sessions[sid]?.control?.readyState === 'open', sid), 'control 채널');
+  await picture(sid, 'lid_closed');
+  await phone.locator('.status').getByText(told).waitFor({ timeout: 3000 });
+  await phone.screenshot({ path: join(OUT, 'lid-closed-390.png') });
+  await snapshot(phone, 'lid-closed');
+  // 덮개를 열었다 — 다시 누르지 않아도 이어서 나온다.
+  await host.evaluate((sid) => {
+    window.dark = false;
+    return window.sessions[sid].pc.getSenders()[0].replaceTrack(window.sessions[sid].track);
+  }, sid);
+  await picture(sid, null);
+  await phone.locator('.status').waitFor({ state: 'detached' });
+  await phone.getByText(told).waitFor({ state: 'detached' });
+  // 보던 중에 덮으면 멈춘 그림 위에 까닭이 뜬다.
+  await picture(sid, 'lid_closed');
+  await phone.locator('.over').getByText(told).waitFor();
+  await phone.screenshot({ path: join(OUT, 'lid-closed-live-390.png') });
+  await picture(sid, null);
+  await phone.locator('.over').getByText(told).waitFor({ state: 'detached' });
+  await phone.getByRole('button', { name: '끊기' }).click();
+  await phone.locator(`[data-open="${deviceId}"]`).waitFor();
+});
+
 test('권한 요청 카드: 두 화면에 뜨고, 폰에서 허용 → 에이전트로, 끝나면 다른 화면에서도 사라짐 (FR-023)', async () => {
   const detail = 'git push --force origin main\n' + 'x'.repeat(300);
   send({ t: 'ask.new', ask_id: 'ask1', device_id: deviceId, project: 'proj', tool: 'Bash', detail, truncated: false, wait_sec: 110 });
@@ -629,7 +673,7 @@ test('?bench=3 — 저절로 3번 열고, 앞 2번은 닫고, 마지막은 열�
 });
 
 test('ui-check: 빈 목록·목록·기기 추가·가상 키보드·권한 요청 카드 (1440·390)', { skip: !existsSync(UI_CHECK) && 'ui-check 없음' }, () => {
-  for (const name of ['list-empty', 'list', 'home-phone', 'add', 'remote-vkbd', 'ask-phone', 'kvm', 'kvm-phone']) {
+  for (const name of ['list-empty', 'list', 'home-phone', 'add', 'remote-vkbd', 'ask-phone', 'lid-closed', 'kvm', 'kvm-phone']) {
     try {
       const out = execFileSync('node', [UI_CHECK, join(OUT, `${name}.html`), '--out', join(OUT, 'shots')], { encoding: 'utf8' });
       assert.match(out, /ui-check passed/, out);
@@ -638,4 +682,10 @@ test('ui-check: 빈 목록·목록·기기 추가·가상 키보드·권한 요�
     }
   }
   console.log(`그림: ${OUT}`);
+});
+
+test('첫 화면 전에 취소해도 30초 뒤 웹앱이 멈추지 않는다', async () => {
+  await sleep(Math.max(0, cancelledAt + 32_000 - Date.now()));
+  // 화면을 나가며 영상 재생이 취소됐다는 브라우저 알림은 고장이 아니다.
+  assert.deepEqual(pageErrors.filter((m) => !m.startsWith('The play() request')), []);
 });

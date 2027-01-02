@@ -5,7 +5,7 @@ pub mod inject;
 pub mod panel;
 
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Windows `desktop::follow_input` 자리 — 맥은 바탕 화면을 옮길 일은 없고, 세션 동안 화면을 깨워 둔다.
@@ -148,9 +148,35 @@ fn plist(label: &str, exe: &Path, arg: &str) -> String {
     )
 }
 
-/// 로그인 때 저절로 켜지는 자리(LaunchAgent). 값 = 지금 실행 파일 + `--autostart`.
+/// 시스템 설정의 로그인 항목에 보이는 이름. 맥은 서명된 실행 파일이면 서명한 개발자 이름으로 묶고,
+/// 서명이 없는 스크립트면 그 파일 이름을 보인다 — 그래서 이 이름의 스크립트를 거쳐 켠다(DL-35).
+const LOGIN_ITEM: &str = "webDesktop";
+
+/// `exec` 라 프로세스는 실행 파일 하나로 남고, 화면 기록·손쉬운 사용 권한도 그 실행 파일 것을 쓴다(2027-01-02 확인).
+fn login_script(exe: &Path) -> String {
+    let exe = exe.to_string_lossy().replace('\'', r"'\''");
+    format!("#!/bin/bash\nexec '{exe}' \"$@\"\n")
+}
+
+fn write_login_script(dir: &Path, exe: &Path) -> std::io::Result<PathBuf> {
+    let path = dir.join(LOGIN_ITEM);
+    let text = login_script(exe);
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+        return Ok(path);
+    }
+    // 쓰다 끊겨도 다음 로그인 때 반쪽 스크립트가 켜지지 않게 바꿔 끼운다.
+    let tmp = dir.join(format!("{LOGIN_ITEM}.tmp"));
+    write_private(&tmp, text.as_bytes())?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(path)
+}
+
+/// 로그인 때 저절로 켜지는 자리(LaunchAgent). 값 = 지금 실행 파일을 켜는 스크립트 + `--autostart`.
 pub fn set_autostart() -> std::io::Result<()> {
-    let plist = plist(AGENT_LABEL, &std::env::current_exe()?, "--autostart");
+    let home = crate::resident::Home::from_env();
+    let script = write_login_script(&home.0, &std::env::current_exe()?)?;
+    let plist = plist(AGENT_LABEL, &script, "--autostart");
     let path = launch_agent()?;
     if std::fs::read_to_string(&path).is_ok_and(|old| old == plist) {
         return Ok(());
@@ -235,27 +261,67 @@ pub fn update() -> Result<(), String> {
     Ok(())
 }
 
-/// 새 판이 화면을 찍고 입력을 넣을 수 있나 — 확인 창을 띄우지 않고 본다.
-/// 권한 값만 믿지 않고 화면 목록을 받아 본다(2026-12-24: 거절돼도 `screen:true` 로 나온 적이 있다).
+/// 새 판이 화면을 찍고 입력을 넣을 권한이 있나 — 확인 창을 띄우지 않고 본다.
+/// 화면 목록은 받아 보지 않는다: 옛 판이 살아 있는 동안 녹화에 말을 걸면 둘 중 하나가 거절에 묶인다(`capture::stuck`).
+/// 서명이 바뀌어 권한이 끊기는 것은 `scripts/update-mac.sh` 가 바꾸기 전에 본다.
 pub fn can_take_over() -> Result<(), String> {
-    use objc2_core_graphics::CGPreflightScreenCaptureAccess;
     // SAFETY: 인자 없는 조회 — None 이면 창을 띄우지 않는다.
     if !unsafe { AXIsProcessTrustedWithOptions(std::ptr::null()) } {
         return Err("손쉬운 사용 권한이 없습니다".into());
     }
-    if !CGPreflightScreenCaptureAccess() {
+    if !objc2_core_graphics::CGPreflightScreenCaptureAccess() {
         return Err("화면 기록 권한이 없습니다".into());
     }
-    // 꺼진 화면은 깨운다. 깨워 두기는 이 실이 끝나면 풀린다.
-    std::thread::spawn(|| {
-        if matches!(desktop::follow_input(), Ok(Some(_))) {
-            std::thread::sleep(std::time::Duration::from_secs(1));
+    Ok(())
+}
+
+/// 같은 프로세스 번호로 처음부터 다시 시작한다 — launchd 는 그대로 도는 것으로 안다. 돌아오면 실패.
+pub fn restart() -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    match std::env::current_exe() {
+        Ok(exe) => std::process::Command::new(exe).arg("--autostart").exec(),
+        Err(e) => e,
+    }
+}
+
+/// 화면을 못 여는 까닭 — 뷰어에 보인다(D-09).
+pub fn no_picture() -> proto::NoPicture {
+    if !objc2_core_graphics::CGPreflightScreenCaptureAccess() {
+        proto::NoPicture::NoPermission
+    } else if lid_closed() == Some(true) {
+        proto::NoPicture::LidClosed
+    } else {
+        proto::NoPicture::Other
+    }
+}
+
+/// 덮개가 닫혔나. 덮개가 없는 맥은 이 값이 없어 None.
+fn lid_closed() -> Option<bool> {
+    use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CFType};
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IORegistryEntryFromPath(port: u32, path: *const std::ffi::c_char) -> u32;
+        fn IORegistryEntryCreateCFProperty(
+            entry: u32,
+            key: &CFString,
+            alloc: *const std::ffi::c_void,
+            options: u32,
+        ) -> *mut CFType;
+        fn IOObjectRelease(object: u32) -> i32;
+    }
+    let path = c"IOPower:/IOPowerConnection/IOPMrootDomain";
+    // SAFETY: 경로와 열쇠는 호출 동안 살아 있다. 받은 값은 Create 규칙이라 CFRetained 가 놓고, 항목은 여기서 놓는다.
+    let value = unsafe {
+        let root = IORegistryEntryFromPath(0, path.as_ptr());
+        if root == 0 {
+            return None;
         }
-        capture::probe()
-    })
-    .join()
-    .map_err(|_| "화면 열기가 멈춤".to_owned())?
-    .map_err(|e| format!("화면을 열지 못함: {e}"))
+        let key = CFString::from_static_str("AppleClamshellState");
+        let v = IORegistryEntryCreateCFProperty(root, &key, std::ptr::null(), 0);
+        IOObjectRelease(root);
+        std::ptr::NonNull::new(v).map(|v| CFRetained::from_raw(v))
+    };
+    Some(value?.downcast::<CFBoolean>().ok()?.as_bool())
 }
 
 /// 맥은 관리자 설치(UAC)가 없다.
@@ -290,7 +356,6 @@ pub fn request_permissions() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn private_dir_and_file_modes() {
@@ -309,6 +374,38 @@ mod tests {
     #[test]
     fn protect_round_trip() {
         assert_eq!(unprotect(&protect(b"seed").unwrap()).unwrap(), b"seed");
+    }
+
+    /// 경로에 빈칸·따옴표가 있어도 그 실행 파일을 인자 그대로 켠다.
+    #[test]
+    fn login_script_runs_the_exe() {
+        let d = std::env::temp_dir().join(format!("wd's login {}", std::process::id()));
+        create_private_dir(&d).unwrap();
+        let exe = d.join("echo it");
+        std::os::unix::fs::symlink("/bin/echo", &exe).unwrap();
+        let script = write_login_script(&d, &exe).unwrap();
+        assert_eq!(script.file_name().unwrap(), LOGIN_ITEM);
+        let out = std::process::Command::new(&script)
+            .args(["--autostart", "a b"])
+            .output()
+            .unwrap();
+        assert_eq!(out.stdout, b"--autostart a b\n");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// 이 맥의 실제 값과 견준다.
+    #[test]
+    fn lid_state_matches_ioreg() {
+        let out = std::process::Command::new("/usr/sbin/ioreg")
+            .args(["-r", "-k", "AppleClamshellState", "-d1"])
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        let want = out
+            .lines()
+            .find_map(|l| l.split_once("\"AppleClamshellState\" = "))
+            .map(|(_, v)| v.trim() == "Yes");
+        assert_eq!(lid_closed(), want);
     }
 
     /// 비슷한 이름의 남의 일은 건드리지 않는다.

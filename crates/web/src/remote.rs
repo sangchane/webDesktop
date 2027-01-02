@@ -208,6 +208,7 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
         phase: RwSignal::new(Phase::Connecting),
         path: RwSignal::new(None),
         step: RwSignal::new(0),
+        no_picture: RwSignal::new(None),
     };
     let os = device.os;
     let sheet_ref = NodeRef::<html::Div>::new();
@@ -613,7 +614,8 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
         Phase::Connecting => Some(
             view! {
                 <div class="status">
-                    <div class="mid">{tile(os, true, 96)}<h1>{dev.with_value(|d| d.name.clone())}</h1>{steps(ui.step)}</div>
+                    <div class="mid">{tile(os, true, 96)}<h1>{dev.with_value(|d| d.name.clone())}</h1>{steps(ui.step)}
+                        {move || ui.no_picture.get().map(|w| view! { <p class="why" role="status">{errors::no_picture(w)}</p> })}</div>
                     <button class="secondary" on:click=move |_| leave()>"취소"</button>
                 </div>
             }
@@ -621,7 +623,8 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
         ),
         Phase::Ended(m) => {
             let name = dev.with_value(|d| d.name.clone());
-            let blank = m == errors::NO_FRAME;
+            let told = ui.no_picture.get_untracked().map(errors::no_picture);
+            let blank = m == errors::NO_FRAME || told == Some(m);
             let title = if blank {
                 format!("{name} 화면이 오지 않습니다")
             } else {
@@ -747,6 +750,9 @@ pub fn Remote(device: Device, t0: f64) -> impl IntoView {
             <div class="over">
                 {move || (ui.phase.get() == Phase::Lost).then(|| view! {
                     <p class="lost" role="status">"연결이 잠깐 끊겼습니다. 다시 잇는 중"</p>
+                })}
+                {move || ui.no_picture.get().filter(|_| ui.phase.get() == Phase::Live).map(|w| view! {
+                    <p class="lost" role="status">{errors::no_picture(w)}</p>
                 })}
                 <ask::Band/>
                 {move || zoom.get().zoomed().then(|| view! {

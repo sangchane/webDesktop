@@ -194,6 +194,11 @@ pub fn clear_autostart() {
     }
 }
 
+/// 화면을 못 여는 까닭(D-09) — Windows 는 아직 가르지 않는다.
+pub fn no_picture() -> proto::NoPicture {
+    proto::NoPicture::Other
+}
+
 /// 자기 자신을 관리자 권한(UAC)으로 `--install` 해 끝날 때까지 기다린다. 설치됐으면 true, 거절·실패면 false.
 pub fn elevate_install() -> bool {
     use windows_sys::Win32::System::Threading::{
